@@ -42,11 +42,17 @@ async function withLocalAudioServer<T>(
   fn: (resolvedProps: EpisodeRenderProps) => Promise<T>
 ): Promise<T> {
   const localFiles = new Map<string, string>();
-  const hasLocalAudio = props.scenes.some(
+  const hasLocalBgm = Boolean(
+    props.bgmPath &&
+      !props.bgmPath.startsWith('http://') &&
+      !props.bgmPath.startsWith('https://') &&
+      fs.existsSync(props.bgmPath)
+  );
+  const hasLocalSceneAudio = props.scenes.some(
     (s) => s.audioPath && !s.audioPath.startsWith('http://') && !s.audioPath.startsWith('https://')
   );
 
-  if (!hasLocalAudio) {
+  if (!hasLocalSceneAudio && !hasLocalBgm) {
     return fn(props);
   }
 
@@ -72,6 +78,13 @@ async function withLocalAudioServer<T>(
   const port = typeof addr === 'object' && addr ? addr.port : 0;
 
   try {
+    let resolvedBgmPath = props.bgmPath;
+    if (hasLocalBgm && props.bgmPath) {
+      const bgmRoute = `/audio/bgm/${encodeURIComponent(path.basename(props.bgmPath))}`;
+      localFiles.set(bgmRoute, props.bgmPath);
+      resolvedBgmPath = `http://127.0.0.1:${port}${bgmRoute}`;
+    }
+
     const mappedScenes = props.scenes.map((sc, idx) => {
       if (
         sc.audioPath &&
@@ -86,7 +99,7 @@ async function withLocalAudioServer<T>(
       return sc;
     });
 
-    return await fn({ ...props, scenes: mappedScenes });
+    return await fn({ ...props, bgmPath: resolvedBgmPath, scenes: mappedScenes });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

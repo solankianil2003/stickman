@@ -7,6 +7,7 @@ import { getDb } from '../db/index.js';
 import { getEpisodeRow } from './approvalService.js';
 import { logger } from './logger.js';
 import { ensureRegistryCharacters } from './storyEngine.js';
+import { ensureBackgroundMusicBed } from './ttsService.js';
 
 async function renderInIsolatedNodeWorker(
   renderProps: EpisodeRenderProps,
@@ -106,6 +107,7 @@ export function buildRenderPropsForEpisode(episodeId: string): EpisodeRenderProp
         return {
           episodeId: episode.id,
           partNumber: episode.part_number,
+          isFinalPart: Boolean(episode.is_final_part),
           title: episode.title,
           povHeader: episode.pov_header || episode.title,
           fps: manifest.fps || 30,
@@ -143,6 +145,7 @@ export function buildRenderPropsForEpisode(episodeId: string): EpisodeRenderProp
   return {
     episodeId: episode.id,
     partNumber: episode.part_number,
+    isFinalPart: Boolean(episode.is_final_part),
     title: episode.title,
     povHeader: episode.pov_header || episode.title,
     fps,
@@ -168,11 +171,20 @@ export async function runRemotionRender(
       ...SAMPLE_EPISODE_PROPS,
       episodeId: episode.id,
       partNumber: episode.part_number,
+      isFinalPart: Boolean(episode.is_final_part),
       title: options.useSample ? SAMPLE_EPISODE_PROPS.title : episode.title,
       povHeader: options.useSample
         ? SAMPLE_EPISODE_PROPS.povHeader
         : episode.pov_header || episode.title,
     };
+  }
+
+  try {
+    renderProps.bgmPath = await ensureBackgroundMusicBed(
+      renderProps.isFinalPart ? 'karma' : 'suspense'
+    );
+  } catch {
+    renderProps.bgmPath = null;
   }
 
   const rendersDir = path.join(config.dataDir, 'renders');

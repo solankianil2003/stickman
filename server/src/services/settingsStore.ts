@@ -1,6 +1,7 @@
+import type { IntegrationBadge, LlmProvider, StudioSettings } from '@stickman/shared';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
-import type { IntegrationBadge, StudioSettings } from '@stickman/shared';
+import { hasAnyKeyForProvider } from './apiKeyPoolService.js';
 
 function getSettingValue(key: string): string | undefined {
   const db = getDb();
@@ -24,24 +25,40 @@ export function getEffectiveSecret(key: string, envFallback: string): string {
   return stored && stored.trim().length > 0 ? stored.trim() : envFallback;
 }
 
-export function getStudioSettings(): StudioSettings {
-  const primaryLlm = getSettingValue('primary_llm') || config.primaryLlm;
+const VALID_PROVIDERS: LlmProvider[] = ['gemini', 'groq', 'openrouter', 'mistral'];
+
+export function getStudioSettings(requestOrigin?: string): StudioSettings {
+  const rawPrimary = (getSettingValue('primary_llm') || config.primaryLlm) as LlmProvider;
+  const primaryLlm: LlmProvider = VALID_PROVIDERS.includes(rawPrimary) ? rawPrimary : 'gemini';
   const ttsProvider = getSettingValue('tts_provider') || config.ttsProvider;
+  const rawRedirect = getEffectiveSecret('youtube_redirect_uri', config.youtubeRedirectUri);
+  const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/auth\/youtube\/callback$/i.test(
+    rawRedirect.trim()
+  );
+  const isPublicOrigin = Boolean(
+    requestOrigin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestOrigin)
+  );
+  const resolvedRedirect =
+    isLocalDefault && isPublicOrigin ? `${requestOrigin}/auth/youtube/callback` : rawRedirect;
 
   return {
-    primary_llm: primaryLlm === 'groq' ? 'groq' : 'gemini',
+    primary_llm: primaryLlm,
     gemini_model: getSettingValue('gemini_model') || config.geminiModel,
     groq_model: getSettingValue('groq_model') || config.groqModel,
+    mistral_model: getSettingValue('mistral_model') || config.mistralModel,
+    openrouter_model: getSettingValue('openrouter_model') || config.openrouterModel,
     tts_provider:
       ttsProvider === 'elevenlabs' || ttsProvider === 'kokoro' ? ttsProvider : 'edge-tts',
     kokoro_endpoint: getSettingValue('kokoro_endpoint') || config.kokoroEndpoint,
-    has_gemini_key: getEffectiveSecret('gemini_api_key', config.geminiApiKey).length > 0,
-    has_groq_key: getEffectiveSecret('groq_api_key', config.groqApiKey).length > 0,
+    has_gemini_key: hasAnyKeyForProvider('gemini'),
+    has_groq_key: hasAnyKeyForProvider('groq'),
+    has_mistral_key: hasAnyKeyForProvider('mistral'),
+    has_openrouter_key: hasAnyKeyForProvider('openrouter'),
     has_youtube_client:
       getEffectiveSecret('youtube_client_id', config.youtubeClientId).length > 0 &&
       getEffectiveSecret('youtube_client_secret', config.youtubeClientSecret).length > 0,
-    youtube_redirect_uri: getEffectiveSecret('youtube_redirect_uri', config.youtubeRedirectUri),
-    youtube_peak_hours_est: getSettingValue('youtube_peak_hours_est') || '12:00,18:00',
+    youtube_redirect_uri: resolvedRedirect,
+    youtube_peak_hours_est: getSettingValue('youtube_peak_hours_est') || '11:30,15:30,18:30,20:30',
     analytics_hit_views: Number(getSettingValue('analytics_hit_views') || 10000),
     analytics_hit_retention_pct: Number(getSettingValue('analytics_hit_retention_pct') || 70),
     analytics_flop_views: Number(getSettingValue('analytics_flop_views') || 1000),
@@ -62,6 +79,7 @@ export function getIntegrationBadges(
     state: IntegrationBadge['state'];
     channelTitle: string | null;
     accountEmail: string | null;
+    redirectUri?: string;
     error: string | null;
   }
 ): IntegrationBadge[] {
@@ -97,7 +115,7 @@ export function getIntegrationBadges(
       label: 'YT API',
       state: s.has_youtube_client ? 'configured' : 'disconnected',
       detail: s.has_youtube_client
-        ? `OAuth Client configured (Redirect: ${s.youtube_redirect_uri})`
+        ? `OAuth Client configured (Redirect: ${ytAuth?.redirectUri || s.youtube_redirect_uri})`
         : 'Add YOUTUBE_CLIENT_ID & SECRET in .env or Settings',
     },
     {

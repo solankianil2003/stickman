@@ -37,19 +37,24 @@ function formatApprovalCaption(
   partNumber: number,
   metadata: EpisodeMetadata,
   revisionCount = 0,
-  improvementNote?: string | null
+  improvementNote?: string | null,
+  isFinalPart = false
 ): string {
   const tagsLine = [
     ...metadata.hashtags,
     ...metadata.tags.map((t) => `#${t.replace(/\s+/g, '')}`),
   ]
     .filter((v, idx, arr) => arr.indexOf(v) === idx)
-    .slice(0, 12)
+    .slice(0, 10)
     .join(' ');
 
   const versionLabel = `v${revisionCount + 1}`;
-  const header = `<b>Part ${partNumber} (${versionLabel}) — Ready for Approval</b>\n\n`;
+  const partBadge = isFinalPart ? `Part ${partNumber} • Final Part` : `Part ${partNumber}`;
+  const header = `<b>${partBadge} (${versionLabel}) — Ready for Approval</b>\n\n`;
   const titleLine = `<b>Title:</b> ${escapeHtml(metadata.title)}\n`;
+  const seoLine = metadata.seo
+    ? `<b>VidIQ SEO:</b> ${metadata.seo.overall}/100 (Title ${metadata.seo.titleScore} · Desc ${metadata.seo.descriptionScore} · Tags ${metadata.seo.tagsScore})\n`
+    : '';
   const improvementLine =
     revisionCount > 0 && improvementNote
       ? `<b>Improvements (${versionLabel}):</b> ${escapeHtml(improvementNote.slice(0, 140))}\n`
@@ -57,15 +62,15 @@ function formatApprovalCaption(
   const tagsBlock = tagsLine ? `\n<b>Tags:</b> ${escapeHtml(tagsLine)}` : '';
 
   const maxDescLen = Math.max(
-    100,
-    980 - header.length - titleLine.length - improvementLine.length - tagsBlock.length - 20
+    90,
+    980 - header.length - titleLine.length - seoLine.length - improvementLine.length - tagsBlock.length - 20
   );
   const descRaw = metadata.description.trim();
   const descTrimmed =
     descRaw.length > maxDescLen ? `${descRaw.slice(0, maxDescLen - 3)}...` : descRaw;
   const descLine = `<b>Description:</b> ${escapeHtml(descTrimmed)}\n`;
 
-  return `${header}${titleLine}${improvementLine}${descLine}${tagsBlock}`.slice(0, 1024);
+  return `${header}${titleLine}${seoLine}${improvementLine}${descLine}${tagsBlock}`.slice(0, 1024);
 }
 
 class TelegramApprovalBot {
@@ -445,6 +450,7 @@ class TelegramApprovalBot {
                   .map((h: string) => (h.startsWith('#') ? h : `#${h}`))
               : current.hashtags,
             tags: current.tags,
+            keywords: current.keywords,
           };
 
           updateEpisodeMetadata(pendingMeta.episodeId, updatedMeta, actor);
@@ -512,7 +518,8 @@ class TelegramApprovalBot {
       episode.part_number,
       metadata,
       episode.revision_count,
-      improvementNote
+      improvementNote,
+      Boolean(episode.is_final_part)
     );
     const videoFile = await fromPath(videoPath, {
       filename: path.basename(videoPath),

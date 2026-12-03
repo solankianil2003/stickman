@@ -39,48 +39,48 @@ const NODE_ICONS: Record<PipelineNodeId, React.ReactNode> = {
 
 const STATUS_STYLE: Record<
   NodeRunStatus,
-  { badge: string; border: string; icon: React.ReactNode; label: string }
+  { text: string; border: string; icon: React.ReactNode; label: string }
 > = {
   idle: {
-    badge: 'bg-slate-800 text-slate-400 border-slate-700',
-    border: 'border-slate-700/80',
-    icon: <CircleDashed className="h-3 w-3" />,
+    text: 'text-slate-400',
+    border: 'border-slate-800',
+    icon: <CircleDashed className="h-3.5 w-3.5 text-slate-500" />,
     label: 'Idle',
   },
   queued: {
-    badge: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-    border: 'border-sky-500/50',
-    icon: <Clock className="h-3 w-3" />,
+    text: 'text-sky-300',
+    border: 'border-sky-500/45',
+    icon: <Clock className="h-3.5 w-3.5 text-sky-400" />,
     label: 'Queued',
   },
   running: {
-    badge: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40',
-    border: 'border-indigo-400 shadow-[0_0_20px_rgba(99,102,241,0.25)]',
-    icon: <Loader2 className="h-3 w-3 animate-spin" />,
+    text: 'text-indigo-300',
+    border: 'border-indigo-400 shadow-[0_0_24px_rgba(99,102,241,0.22)]',
+    icon: <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />,
     label: 'Running',
   },
   waiting_approval: {
-    badge: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
-    border: 'border-amber-400/80 shadow-[0_0_18px_rgba(251,191,36,0.18)]',
-    icon: <Clock className="h-3 w-3" />,
-    label: 'Approval',
+    text: 'text-amber-300',
+    border: 'border-amber-400/70 shadow-[0_0_20px_rgba(251,191,36,0.16)]',
+    icon: <Clock className="h-3.5 w-3.5 text-amber-400" />,
+    label: 'Awaiting Approval',
   },
   completed: {
-    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
-    border: 'border-emerald-500/60',
-    icon: <CheckCircle2 className="h-3 w-3" />,
+    text: 'text-emerald-300',
+    border: 'border-emerald-500/50',
+    icon: <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />,
     label: 'Done',
   },
   needs_revision: {
-    badge: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
-    border: 'border-orange-500/70',
-    icon: <AlertTriangle className="h-3 w-3" />,
+    text: 'text-orange-300',
+    border: 'border-orange-500/60',
+    icon: <AlertTriangle className="h-3.5 w-3.5 text-orange-400" />,
     label: 'Revise',
   },
   failed: {
-    badge: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-    border: 'border-rose-500/80',
-    icon: <AlertTriangle className="h-3 w-3" />,
+    text: 'text-rose-300',
+    border: 'border-rose-500/75',
+    icon: <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />,
     label: 'Failed',
   },
 };
@@ -91,9 +91,9 @@ export const StageNode: React.FC<NodeProps<PipelineStageNodeType>> = ({ data }) 
 
   return (
     <div
-      className={`w-[242px] rounded-xl border bg-[#111827]/95 p-3 shadow-lg backdrop-blur transition ${
+      className={`w-[264px] rounded-xl border bg-[#111827]/95 p-4 shadow-lg backdrop-blur transition ${
         st.border
-      } ${selected ? 'ring-2 ring-indigo-400/80' : 'hover:border-slate-500'}`}
+      } ${selected ? 'ring-2 ring-indigo-400/80' : 'hover:border-slate-600'}`}
     >
       <Handle
         type="target"
@@ -101,34 +101,30 @@ export const StageNode: React.FC<NodeProps<PipelineStageNodeType>> = ({ data }) 
         className="!h-2.5 !w-2.5 !border-2 !border-slate-900 !bg-indigo-400"
       />
 
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-800/90 ring-1 ring-slate-700/80">
-            {NODE_ICONS[snapshot.node_id]}
+      <div className="flex items-start gap-3">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-800/90 ring-1 ring-slate-700/70">
+          {NODE_ICONS[snapshot.node_id]}
+        </div>
+        <div className="min-w-0">
+          <div className="truncate text-[13px] font-semibold leading-snug text-slate-100">
+            {snapshot.label}
           </div>
-          <div>
-            <div className="text-xs font-semibold leading-tight text-slate-100">
-              {snapshot.label}
-            </div>
-            <div className="text-[10px] leading-tight text-slate-400">
-              {snapshot.subtitle}
-            </div>
+          <div className="mt-0.5 truncate text-[11px] leading-snug text-slate-400">
+            {snapshot.subtitle}
           </div>
         </div>
       </div>
 
-      <p className="mt-2.5 line-clamp-2 min-h-[28px] text-[11px] leading-snug text-slate-300/90">
+      <p className="mt-3 line-clamp-2 min-h-[32px] text-[11.5px] leading-relaxed text-slate-300/90">
         {snapshot.summary}
       </p>
 
-      <div className="mt-2.5 flex items-center justify-between border-t border-slate-800/80 pt-2">
-        <span
-          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${st.badge}`}
-        >
+      <div className="mt-3 flex items-center justify-between border-t border-slate-800/80 pt-2.5">
+        <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap ${st.text}`}>
           {st.icon}
           <span>{st.label}</span>
         </span>
-        <span className="text-[10px] text-slate-500">Attempt #{snapshot.attempt}</span>
+        <span className="tabular-nums text-[11px] text-slate-500">Attempt #{snapshot.attempt}</span>
       </div>
 
       <Handle

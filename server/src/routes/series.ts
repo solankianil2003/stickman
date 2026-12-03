@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { logger } from '../services/logger.js';
 import { orchestrator } from '../services/orchestrator.js';
+import { syncYouTubeChannelVideos } from '../services/youtubeChannelHistoryService.js';
 
 export const seriesRouter = Router();
 
@@ -59,6 +60,26 @@ seriesRouter.post('/auto-new', (req, res) => {
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
+});
+
+seriesRouter.post('/sync-youtube', async (_req, res) => {
+  try {
+    const result = await syncYouTubeChannelVideos(true);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+seriesRouter.post('/:seriesId/skip', (req, res) => {
+  const db = getDb();
+  db.prepare(`UPDATE series SET status = 'completed', updated_at = datetime('now') WHERE id = ?`).run(
+    req.params.seriesId
+  );
+  logger.log('research_idea', `Marked series ${req.params.seriesId} skipped/completed.`, 'info', null, null, {
+    refresh: true,
+  });
+  res.json({ ok: true });
 });
 
 seriesRouter.post('/:seriesId/parts', (req, res) => {

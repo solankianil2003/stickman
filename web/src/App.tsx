@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  AiQuotaOverview,
   IntegrationBadge,
   LogEntry,
   PipelineNodeId,
@@ -15,6 +16,7 @@ import { SettingsModal } from './components/SettingsModal';
 
 export function App() {
   const [badges, setBadges] = useState<IntegrationBadge[]>([]);
+  const [aiQuota, setAiQuota] = useState<AiQuotaOverview | null>(null);
   const [youtubeAuth, setYoutubeAuth] = useState<YouTubeAuthStatus | null>(null);
   const [pipeline, setPipeline] = useState<PipelineStateResponse | null>(null);
   const [selectedSeriesId, setSelectedSeriesId] = useState<string | undefined>(undefined);
@@ -24,6 +26,7 @@ export function App() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'ai_keys' | 'integrations'>('ai_keys');
 
   const selectionRef = useRef<{ seriesId?: string; episodeId?: string }>({});
   selectionRef.current = { seriesId: selectedSeriesId, episodeId: selectedEpisodeId };
@@ -35,6 +38,7 @@ export function App() {
         api.getPipelineState(seriesId, episodeId),
       ]);
       setBadges(statusRes.badges);
+      setAiQuota(statusRes.aiQuota);
       setYoutubeAuth(statusRes.youtubeAuth);
       setPipeline(stateRes);
       if (stateRes.selectedSeries) {
@@ -84,6 +88,7 @@ export function App() {
         ]);
         if (!active) return;
         setBadges(statusRes.badges);
+        setAiQuota(statusRes.aiQuota);
         setYoutubeAuth(statusRes.youtubeAuth);
         setPipeline(stateRes);
         if (stateRes.selectedSeries) {
@@ -97,7 +102,7 @@ export function App() {
         connectStream();
       } catch (err) {
         if (!active) return;
-        setErrorBanner(`Waiting for backend server (http://localhost:3001)... ${(err as Error).message}`);
+        setErrorBanner(`Waiting for backend server... ${(err as Error).message}`);
         retryTimer = setTimeout(bootstrap, 1500);
       }
     };
@@ -139,11 +144,7 @@ export function App() {
       setSettingsOpen(true);
       return;
     }
-    const isLocalHost =
-      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    const authUrl = isLocalHost
-      ? `${window.location.protocol}//${window.location.hostname}:3001/auth/youtube`
-      : '/auth/youtube';
+    const authUrl = '/auth/youtube';
     const popup = window.open(
       authUrl,
       'youtube-oauth',
@@ -171,6 +172,7 @@ export function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090d16] text-slate-100">
       <TopBar
         badges={badges}
+        aiQuota={aiQuota}
         seriesList={pipeline?.series ?? []}
         selectedSeries={pipeline?.selectedSeries ?? null}
         episodes={pipeline?.episodes ?? []}
@@ -178,6 +180,7 @@ export function App() {
         canQueueNextPart={pipeline?.canQueueNextPart ?? false}
         nextPartBlockReason={pipeline?.nextPartBlockReason ?? null}
         seriesFinished={pipeline?.seriesFinished ?? false}
+        nextPeakSlotEstLabel={pipeline?.nextPeakSlotEstLabel ?? null}
         isRunning={pipeline?.isRunning ?? false}
         busyAction={busyAction}
         onSelectSeries={handleSelectSeries}
@@ -220,11 +223,28 @@ export function App() {
           selectedEpisodeId &&
           runAction('tick', () => api.tickEpisode(selectedEpisodeId))
         }
-        onOpenSettings={() => setSettingsOpen(true)}
+        onPreviewVideo={() => {
+          setSelectedNodeId('remotion_render');
+          if (selectedEpisodeId && !pipeline?.selectedEpisode?.video_path) {
+            void runAction('preview', () => api.renderPreview(selectedEpisodeId, false));
+          }
+        }}
+        onOpenSettings={() => {
+          setSettingsTab('integrations');
+          setSettingsOpen(true);
+        }}
+        onOpenAiKeys={() => {
+          setSettingsTab('ai_keys');
+          setSettingsOpen(true);
+        }}
         onBadgeClick={(badge) => {
           if (badge.key === 'yt_login') {
             handleYouTubeLogin();
+          } else if (badge.key === 'gemini' || badge.key === 'groq') {
+            setSettingsTab('ai_keys');
+            setSettingsOpen(true);
           } else {
+            setSettingsTab('integrations');
             setSettingsOpen(true);
           }
         }}
@@ -260,6 +280,20 @@ export function App() {
           characters={pipeline?.characters ?? []}
           lessons={pipeline?.lessons ?? []}
           youtubeAuth={youtubeAuth}
+          youtubeChannelVideos={pipeline?.youtubeChannelVideos ?? []}
+          selectedSeriesUploadedMatch={pipeline?.selectedSeriesUploadedMatch ?? null}
+          nextPeakSlotEstLabel={pipeline?.nextPeakSlotEstLabel ?? null}
+          onStartFreshStory={async (skipSeriesId?: string) => {
+            if (skipSeriesId) {
+              await api.skipSeries(skipSeriesId);
+            }
+            const created = await api.createNewSeries();
+            setSelectedSeriesId(created.series.id);
+            setSelectedEpisodeId(created.episode.id);
+            selectionRef.current.seriesId = created.series.id;
+            selectionRef.current.episodeId = created.episode.id;
+            await refreshAll(created.series.id, created.episode.id);
+          }}
           onRefresh={() => refreshAll(selectedSeriesId, selectedEpisodeId)}
           onYouTubeLogin={handleYouTubeLogin}
           onError={(msg) => setErrorBanner(msg)}
@@ -271,6 +305,7 @@ export function App() {
 
       <SettingsModal
         open={settingsOpen}
+        initialTab={settingsTab}
         onClose={() => setSettingsOpen(false)}
         onSaved={() => void refreshAll(selectedSeriesId, selectedEpisodeId)}
         onYouTubeLogin={handleYouTubeLogin}

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import { config } from './config.js';
@@ -20,10 +22,8 @@ getDb();
 orchestrator.recoverStaleRunningJobs();
 
 const app = express();
-const allowedOrigins = Array.from(
-  new Set([config.webOrigin, 'http://localhost:5173', 'http://127.0.0.1:5173'])
-);
-app.use(cors({ origin: allowedOrigins }));
+app.set('trust proxy', true);
+app.use(cors({ origin: true }));
 app.use(express.json({ limit: '4mb' }));
 
 app.use('/api/status', statusRouter);
@@ -40,13 +40,25 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'stickman-story-studio' });
 });
 
-const server = app.listen(config.port, () => {
+const webDistDir = path.join(config.rootDir, 'web', 'dist');
+if (fs.existsSync(webDistDir)) {
+  app.use(express.static(webDistDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) {
+      next();
+      return;
+    }
+    res.sendFile(path.join(webDistDir, 'index.html'));
+  });
+}
+
+const server = app.listen(config.port, '0.0.0.0', () => {
   logger.log(
     'system',
-    `Backend orchestrator listening on http://localhost:${config.port}`,
+    `Backend orchestrator listening on http://0.0.0.0:${config.port}`,
     'success'
   );
-  console.log(`Server listening on http://localhost:${config.port}`);
+  console.log(`Server listening on http://0.0.0.0:${config.port}`);
   void telegramBot.startOrReloadPolling();
 
   // Periodic background analytics check for videos older than 48-72h

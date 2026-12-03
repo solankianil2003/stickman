@@ -25,17 +25,17 @@ const nodeTypes = {
 };
 
 const NODE_POSITIONS: Record<PipelineNodeId, { x: number; y: number; parentId: string }> = {
-  research_idea: { x: 24, y: 58, parentId: 'stage_1' },
-  script_directing: { x: 24, y: 208, parentId: 'stage_1' },
+  research_idea: { x: 28, y: 68, parentId: 'stage_1' },
+  script_directing: { x: 28, y: 256, parentId: 'stage_1' },
 
-  tts_lipsync: { x: 24, y: 58, parentId: 'stage_2' },
-  remotion_render: { x: 300, y: 58, parentId: 'stage_2' },
-  vision_check: { x: 576, y: 58, parentId: 'stage_2' },
-  title_description: { x: 162, y: 208, parentId: 'stage_2' },
-  telegram_approval: { x: 454, y: 208, parentId: 'stage_2' },
+  tts_lipsync: { x: 28, y: 68, parentId: 'stage_2' },
+  remotion_render: { x: 344, y: 68, parentId: 'stage_2' },
+  vision_check: { x: 660, y: 68, parentId: 'stage_2' },
+  title_description: { x: 186, y: 256, parentId: 'stage_2' },
+  telegram_approval: { x: 502, y: 256, parentId: 'stage_2' },
 
-  youtube_post: { x: 24, y: 58, parentId: 'stage_3' },
-  analytics_lessons: { x: 24, y: 208, parentId: 'stage_3' },
+  youtube_post: { x: 28, y: 68, parentId: 'stage_3' },
+  analytics_lessons: { x: 28, y: 256, parentId: 'stage_3' },
 };
 
 export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
@@ -48,8 +48,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       {
         id: 'stage_1',
         type: 'stageGroup',
-        position: { x: 20, y: 24 },
-        style: { width: 292, height: 356 },
+        position: { x: 24, y: 24 },
+        style: { width: 320, height: 432 },
         draggable: false,
         selectable: false,
         data: {
@@ -61,21 +61,21 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       {
         id: 'stage_2',
         type: 'stageGroup',
-        position: { x: 344, y: 24 },
-        style: { width: 842, height: 356 },
+        position: { x: 404, y: 24 },
+        style: { width: 952, height: 432 },
         draggable: false,
         selectable: false,
         data: {
           stageNumber: 2,
-          title: '2D Animation, Lip-Sync & Approval',
+          title: '2D Animation, SEO & Approval',
           accent: 'violet',
         },
       },
       {
         id: 'stage_3',
         type: 'stageGroup',
-        position: { x: 1218, y: 24 },
-        style: { width: 292, height: 356 },
+        position: { x: 1416, y: 24 },
+        style: { width: 320, height: 432 },
         draggable: false,
         selectable: false,
         data: {
@@ -130,8 +130,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         strokeWidth: 2,
         strokeDasharray: dashed ? '6 4' : undefined,
       },
-      labelStyle: { fill: '#94a3b8', fontSize: 10, fontWeight: 600 },
-      labelBgStyle: { fill: '#0f172a', fillOpacity: 0.9 },
+      labelStyle: { fill: '#cbd5e1', fontSize: 10.5, fontWeight: 600 },
+      labelBgStyle: { fill: '#0d1322', fillOpacity: 0.92 },
+      labelBgPadding: [6, 3],
+      labelBgBorderRadius: 4,
       markerEnd: { type: MarkerType.ArrowClosed, color },
     });
 
@@ -170,8 +172,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.12 }}
-        minZoom={0.45}
+        fitViewOptions={{ padding: 0.14 }}
+        minZoom={0.4}
         maxZoom={1.6}
         onNodeClick={(_evt, node) => {
           if (node.type === 'pipelineNode') {
@@ -182,7 +184,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       >
         <Background
           variant={BackgroundVariant.Dots}
-          gap={22}
+          gap={24}
           size={1.2}
           color="#1e293b"
         />

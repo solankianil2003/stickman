@@ -1,6 +1,6 @@
-import type Database from 'better-sqlite3';
+import type { StudioDatabase } from './index.js';
 
-export function applySchema(db: Database.Database): void {
+export function applySchema(db: StudioDatabase): void {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -118,10 +118,46 @@ export function applySchema(db: Database.Database): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS youtube_channel_videos (
+      video_id TEXT PRIMARY KEY,
+      channel_id TEXT,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      published_at TEXT,
+      privacy_status TEXT,
+      synced_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS api_keys (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL CHECK (provider IN ('gemini', 'groq', 'cerebras', 'mistral', 'openrouter')),
+      label TEXT NOT NULL,
+      api_key TEXT NOT NULL,
+      key_masked TEXT NOT NULL,
+      model_override TEXT,
+      daily_limit_est INTEGER NOT NULL DEFAULT 250,
+      requests_today INTEGER NOT NULL DEFAULT 0,
+      tokens_today INTEGER NOT NULL DEFAULT 0,
+      requests_total INTEGER NOT NULL DEFAULT 0,
+      tokens_total INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'warning', 'rate_limited', 'quota_exhausted', 'invalid')),
+      cooldown_until TEXT,
+      last_error TEXT,
+      last_used_at TEXT,
+      usage_date TEXT NOT NULL DEFAULT (date('now')),
+      priority INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'pool',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_episodes_series_part ON episodes(series_id, part_number);
     CREATE INDEX IF NOT EXISTS idx_jobs_episode_node ON jobs(episode_id, node_id);
     CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_lessons_series ON lessons(series_id, pattern_type);
+    CREATE INDEX IF NOT EXISTS idx_yt_videos_published ON youtube_channel_videos(published_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_api_keys_provider ON api_keys(provider, priority ASC);
   `);
 
   // Safe idempotent column migrations for existing SQLite databases
@@ -132,5 +168,20 @@ export function applySchema(db: Database.Database): void {
   }
   if (!colNames.has('analytics_json')) {
     db.exec(`ALTER TABLE episodes ADD COLUMN analytics_json TEXT`);
+  }
+
+  const seriesCols = db.prepare(`PRAGMA table_info(series)`).all() as Array<{ name: string }>;
+  const seriesColNames = new Set(seriesCols.map((c) => c.name));
+  if (!seriesColNames.has('story_scope')) {
+    db.exec(`ALTER TABLE series ADD COLUMN story_scope TEXT`);
+  }
+  if (!seriesColNames.has('estimated_parts')) {
+    db.exec(`ALTER TABLE series ADD COLUMN estimated_parts INTEGER`);
+  }
+
+  const charCols = db.prepare(`PRAGMA table_info(characters)`).all() as Array<{ name: string }>;
+  const charColNames = new Set(charCols.map((c) => c.name));
+  if (!charColNames.has('shirt_style')) {
+    db.exec(`ALTER TABLE characters ADD COLUMN shirt_style TEXT`);
   }
 }

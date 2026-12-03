@@ -1,5 +1,52 @@
 export type IntegrationState = 'connected' | 'configured' | 'disconnected' | 'polling' | 'error';
 
+export type LlmProvider = 'gemini' | 'groq' | 'openrouter' | 'mistral';
+
+export type ApiKeyStatus = 'active' | 'warning' | 'rate_limited' | 'quota_exhausted' | 'invalid';
+
+export interface ApiKeySummary {
+  id: string;
+  provider: LlmProvider;
+  label: string;
+  key_masked: string;
+  model_override: string | null;
+  daily_limit_est: number;
+  requests_today: number;
+  tokens_today: number;
+  requests_total: number;
+  tokens_total: number;
+  remaining_requests: number;
+  usage_pct: number;
+  episodes_remaining_est: number;
+  status: ApiKeyStatus;
+  needs_swap: boolean;
+  cooldown_until: string | null;
+  last_error: string | null;
+  last_used_at: string | null;
+  usage_date: string;
+  priority: number;
+  source: 'pool' | 'env_or_legacy';
+}
+
+export interface AiQuotaOverview {
+  totalKeys: number;
+  activeKeys: number;
+  warningKeys: number;
+  rateLimitedKeys: number;
+  exhaustedKeys: number;
+  invalidKeys: number;
+  requestsToday: number;
+  tokensToday: number;
+  totalRemainingRequests: number;
+  totalEpisodesRemainingEst: number;
+  activeKeyId: string | null;
+  activeProvider: LlmProvider | null;
+  activeKeyLabel: string | null;
+  activeKeyPct: number;
+  needsAttention: boolean;
+  attentionReason: string | null;
+}
+
 export interface IntegrationBadge {
   key: 'yt_api' | 'yt_login' | 'telegram' | 'groq' | 'gemini';
   label: string;
@@ -77,17 +124,25 @@ export type BackgroundId =
   | 'office_desk'
   | 'living_room_sofa'
   | 'reception_counter'
-  | 'hallway';
+  | 'office_conference'
+  | 'hallway'
+  | 'coffee_shop'
+  | 'suburban_porch'
+  | 'courtroom_desk'
+  | 'apartment_kitchen'
+  | 'retail_counter';
 
 export type CameraShot =
   | 'wide'
   | 'medium'
   | 'closeup_speaker'
+  | 'closeup_listener'
   | 'phone_split_cut';
 
 export type CharacterEmotion =
   | 'neutral'
   | 'annoyed'
+  | 'skeptical'
   | 'shocked'
   | 'smug'
   | 'worried'
@@ -96,6 +151,15 @@ export type CharacterEmotion =
 export type CharacterAction =
   | 'idle'
   | 'talk_on_phone'
+  | 'phone_ring'
+  | 'check_phone'
+  | 'typing'
+  | 'hand_on_chin'
+  | 'arms_crossed'
+  | 'lean_in'
+  | 'facepalm'
+  | 'step_back'
+  | 'show_evidence'
   | 'hold_receipt'
   | 'point'
   | 'shrug'
@@ -107,14 +171,44 @@ export type PropId =
   | 'phone'
   | 'check_receipt'
   | 'coffee'
-  | 'folder';
+  | 'folder'
+  | 'laptop'
+  | 'clipboard'
+  | 'keys'
+  | 'credit_card'
+  | 'camera_tablet'
+  | 'envelope'
+  | 'package_box'
+  | 'bag'
+  | 'id_card';
 
 export type SfxId =
   | 'none'
   | 'phone_ring'
+  | 'keyboard_typing'
+  | 'paper_rustle'
+  | 'door_knock'
+  | 'notification_ping'
+  | 'door_slam'
+  | 'camera_shutter'
+  | 'cash_register'
   | 'pop'
   | 'vine_boom'
   | 'whoosh';
+
+export type SceneCalloutType =
+  | 'text_message'
+  | 'bank_alert'
+  | 'security_cam'
+  | 'document_stamp'
+  | 'calendar_badge';
+
+export interface SceneCallout {
+  type: SceneCalloutType;
+  title: string;
+  body: string;
+  badge?: string;
+}
 
 export interface DirectorScene {
   scene_id: string;
@@ -127,11 +221,14 @@ export interface DirectorScene {
   action: CharacterAction;
   prop: PropId;
   prop_label?: string;
+  callout?: SceneCallout;
   pacing_notes: string;
   sfx: SfxId;
+  is_reaction_beat?: boolean;
+  duration_ms?: number;
 }
 
-export type MouthShape = 'closed' | 'small_open' | 'wide_open' | 'round_o';
+export type MouthShape = 'closed' | 'small_open' | 'wide_open' | 'round_o' | 'teeth_grit';
 
 export interface WordTiming {
   word: string;
@@ -147,7 +244,7 @@ export interface LipSyncFrame {
   amplitude: number;
 }
 
-export type ShirtStyle = 'blazer' | 'cardigan' | 'suit_tie' | 'hoodie' | 'casual';
+export type ShirtStyle = 'dress' | 'blazer' | 'cardigan' | 'suit_tie' | 'hoodie' | 'casual';
 
 export type GlassesStyle = 'round' | 'rectangular';
 
@@ -179,11 +276,13 @@ export interface SceneRenderSegment extends DirectorScene {
 export interface EpisodeRenderProps {
   episodeId: string;
   partNumber: number;
+  isFinalPart?: boolean;
   title: string;
   povHeader: string;
   fps: number;
   width: number;
   height: number;
+  bgmPath?: string | null;
   characters: CharacterAppearance[];
   scenes: SceneRenderSegment[];
 }
@@ -194,9 +293,21 @@ export interface Series {
   premise: string;
   genre: string;
   target_audience: string;
+  story_scope?: 'short_twist' | 'medium_drama' | 'epic_saga' | null;
+  estimated_parts?: number | null;
   status: 'active' | 'completed' | 'paused';
   created_at: string;
   updated_at: string;
+}
+
+export interface ShortsSeoScore {
+  overall: number;
+  titleScore: number;
+  descriptionScore: number;
+  tagsScore: number;
+  hashtagsScore: number;
+  keywordCount: number;
+  checks: string[];
 }
 
 export interface EpisodeMetadata {
@@ -204,6 +315,9 @@ export interface EpisodeMetadata {
   description: string;
   hashtags: string[];
   tags: string[];
+  keywords?: string[];
+  comment_hook?: string;
+  seo?: ShortsSeoScore;
 }
 
 export interface EpisodeAnalyticsSnapshot {
@@ -254,6 +368,7 @@ export interface Character {
   hair_color: string;
   skin_tone: string;
   shirt_color: string;
+  shirt_style?: ShirtStyle | string | null;
   pants_color: string;
   glasses: boolean;
   accessory: string;
@@ -312,6 +427,15 @@ export interface NodeStateSnapshot {
   summary: string;
 }
 
+export interface YouTubeChannelVideo {
+  video_id: string;
+  title: string;
+  description: string;
+  published_at: string | null;
+  privacy_status: string | null;
+  synced_at: string;
+}
+
 export interface PipelineStateResponse {
   series: Series[];
   selectedSeries: Series | null;
@@ -320,6 +444,10 @@ export interface PipelineStateResponse {
   canQueueNextPart: boolean;
   nextPartBlockReason: string | null;
   seriesFinished?: boolean;
+  youtubeChannelVideos?: YouTubeChannelVideo[];
+  selectedSeriesUploadedMatch?: string | null;
+  nextPeakSlotUtc?: string;
+  nextPeakSlotEstLabel?: string;
   characters: Character[];
   lessons: Lesson[];
   nodes: NodeStateSnapshot[];
@@ -328,13 +456,17 @@ export interface PipelineStateResponse {
 }
 
 export interface StudioSettings {
-  primary_llm: 'gemini' | 'groq';
+  primary_llm: LlmProvider;
   gemini_model: string;
   groq_model: string;
+  mistral_model: string;
+  openrouter_model: string;
   tts_provider: 'edge-tts' | 'elevenlabs' | 'kokoro';
   kokoro_endpoint: string;
   has_gemini_key: boolean;
   has_groq_key: boolean;
+  has_mistral_key: boolean;
+  has_openrouter_key: boolean;
   has_youtube_client: boolean;
   youtube_redirect_uri: string;
   youtube_peak_hours_est: string;

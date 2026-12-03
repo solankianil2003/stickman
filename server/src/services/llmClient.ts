@@ -1,8 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { config } from '../config.js';
+import type { LlmProvider, StudioSettings } from '@stickman/shared';
+import {
+  getCandidateKeysForCall,
+  getCandidateKeysForProvider,
+  getInternalApiKeyById,
+  listApiKeys,
+  recordKeyFailure,
+  recordKeySuccess,
+} from './apiKeyPoolService.js';
 import { logger } from './logger.js';
-import { getEffectiveSecret, getStudioSettings } from './settingsStore.js';
+import { getStudioSettings } from './settingsStore.js';
 
 interface JsonLlmParams {
   systemPrompt: string;
@@ -10,6 +18,37 @@ interface JsonLlmParams {
   temperature?: number;
   nodeId?: string;
   episodeId?: string | null;
+}
+
+class LlmProviderHttpError extends Error {
+  status: number;
+  retryAfterSec?: number;
+  constructor(message: string, status: number, retryAfterSec?: number) {
+    super(message);
+    this.status = status;
+    this.retryAfterSec = retryAfterSec;
+  }
+}
+
+interface ProviderCallResult {
+  data: unknown;
+  tokensUsed: number;
+  headerRemaining?: number;
+  headerLimit?: number;
+}
+
+function parseRetryAfter(headers: Headers): number | undefined {
+  const raw = headers.get('retry-after');
+  if (!raw) return undefined;
+  const num = Number(raw);
+  if (Number.isFinite(num) && num > 0) return Math.ceil(num);
+  return undefined;
+}
+
+function parseOptionalInt(val: string | null): number | undefined {
+  if (!val) return undefined;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
 function extractJsonObject(raw: string): unknown {
@@ -30,7 +69,31 @@ function extractJsonObject(raw: string): unknown {
   }
 }
 
-async function callGeminiJson(params: JsonLlmParams, apiKey: string, model: string): Promise<unknown> {
+export function resolveModelForProvider(
+  provider: LlmProvider,
+  settings: StudioSettings,
+  modelOverride?: string | null
+): string {
+  if (modelOverride && modelOverride.trim().length > 0) {
+    return modelOverride.trim();
+  }
+  switch (provider) {
+    case 'gemini':
+      return settings.gemini_model;
+    case 'groq':
+      return settings.groq_model;
+    case 'mistral':
+      return settings.mistral_model;
+    case 'openrouter':
+      return settings.openrouter_model;
+  }
+}
+
+async function callGeminiJson(
+  params: JsonLlmParams,
+  apiKey: string,
+  model: string
+): Promise<ProviderCallResult> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -52,118 +115,252 @@ async function callGeminiJson(params: JsonLlmParams, apiKey: string, model: stri
   });
 
   let res: Response | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: payload,
     });
-    if (res.ok || (res.status !== 503 && res.status !== 429)) {
+    if (res.ok || res.status !== 503) {
       break;
     }
-    await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+    await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
   }
 
   if (!res || !res.ok) {
     const body = res ? await res.text() : 'No response';
-    throw new Error(`Gemini API ${res?.status ?? 0}: ${body.slice(0, 240)}`);
+    throw new LlmProviderHttpError(
+      `Gemini API ${res?.status ?? 0}: ${body.slice(0, 240)}`,
+      res?.status ?? 0,
+      res ? parseRetryAfter(res.headers) : undefined
+    );
   }
 
   const json = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    usageMetadata?: {
+      totalTokenCount?: number;
+      promptTokenCount?: number;
+      candidatesTokenCount?: number;
+    };
   };
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) {
     throw new Error('Gemini returned empty response text.');
   }
-  return extractJsonObject(text);
+
+  const tokensUsed =
+    json.usageMetadata?.totalTokenCount ??
+    (json.usageMetadata?.promptTokenCount || 0) + (json.usageMetadata?.candidatesTokenCount || 0);
+
+  return {
+    data: extractJsonObject(text),
+    tokensUsed,
+  };
 }
 
-async function callGroqJson(params: JsonLlmParams, apiKey: string, model: string): Promise<unknown> {
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+const OPENAI_COMPAT_ENDPOINTS: Record<Exclude<LlmProvider, 'gemini'>, string> = {
+  groq: 'https://api.groq.com/openai/v1/chat/completions',
+  mistral: 'https://api.mistral.ai/v1/chat/completions',
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+};
+
+async function callOpenAiCompatJson(
+  provider: Exclude<LlmProvider, 'gemini'>,
+  params: JsonLlmParams,
+  apiKey: string,
+  model: string,
+  includeJsonFormat = true
+): Promise<ProviderCallResult> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  };
+  if (provider === 'openrouter') {
+    headers['HTTP-Referer'] = 'http://localhost:3000';
+    headers['X-Title'] = 'Stickman Story Studio';
+  }
+
+  const bodyObj: Record<string, unknown> = {
+    model,
+    temperature: params.temperature ?? 0.7,
+    messages: [
+      { role: 'system', content: params.systemPrompt },
+      { role: 'user', content: params.userPrompt },
+    ],
+  };
+  if (includeJsonFormat) {
+    bodyObj.response_format = { type: 'json_object' };
+  }
+
+  const res = await fetch(OPENAI_COMPAT_ENDPOINTS[provider], {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      temperature: params.temperature ?? 0.7,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: params.systemPrompt },
-        { role: 'user', content: params.userPrompt },
-      ],
-    }),
+    headers,
+    body: JSON.stringify(bodyObj),
   });
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Groq API ${res.status}: ${body.slice(0, 240)}`);
+    // Some OpenRouter :free models reject response_format: json_object — retry cleanly without it
+    if (
+      provider === 'openrouter' &&
+      includeJsonFormat &&
+      res.status === 400 &&
+      /response_format|json_object/i.test(body)
+    ) {
+      return callOpenAiCompatJson(provider, params, apiKey, model, false);
+    }
+    throw new LlmProviderHttpError(
+      `${provider.toUpperCase()} API ${res.status}: ${body.slice(0, 240)}`,
+      res.status,
+      parseRetryAfter(res.headers)
+    );
   }
 
   const json = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
+    usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
   };
   const text = json.choices?.[0]?.message?.content;
   if (!text) {
-    throw new Error('Groq returned empty response text.');
+    throw new Error(`${provider.toUpperCase()} returned empty response text.`);
   }
-  return extractJsonObject(text);
+
+  const tokensUsed =
+    json.usage?.total_tokens ??
+    (json.usage?.prompt_tokens || 0) + (json.usage?.completion_tokens || 0);
+
+  return {
+    data: extractJsonObject(text),
+    tokensUsed,
+    headerRemaining: parseOptionalInt(res.headers.get('x-ratelimit-remaining-requests')),
+    headerLimit: parseOptionalInt(res.headers.get('x-ratelimit-limit-requests')),
+  };
+}
+
+async function invokeSingleKey(
+  provider: LlmProvider,
+  params: JsonLlmParams,
+  apiKey: string,
+  model: string
+): Promise<ProviderCallResult> {
+  if (provider === 'gemini') {
+    return callGeminiJson(params, apiKey, model);
+  }
+  return callOpenAiCompatJson(provider, params, apiKey, model);
 }
 
 export async function callJsonLlm<T = Record<string, unknown>>(params: JsonLlmParams): Promise<{
   data: T;
-  provider: 'gemini' | 'groq';
+  provider: LlmProvider;
   model: string;
+  keyLabel: string;
 }> {
   const settings = getStudioSettings();
-  const geminiKey = getEffectiveSecret('gemini_api_key', config.geminiApiKey);
-  const groqKey = getEffectiveSecret('groq_api_key', config.groqApiKey);
+  const candidates = getCandidateKeysForCall(settings.primary_llm);
+  const allKeys = listApiKeys();
 
-  const order: Array<'gemini' | 'groq'> =
-    settings.primary_llm === 'groq' ? ['groq', 'gemini'] : ['gemini', 'groq'];
+  if (allKeys.length === 0) {
+    throw new Error(
+      'No AI API keys configured. Open AI Pool / Swap AI Key to paste your free Gemini, Groq, or OpenRouter keys.'
+    );
+  }
+
+  if (candidates.length === 0) {
+    const summary = allKeys
+      .map((k) => `${k.label} (${k.status.replace('_', ' ')})`)
+      .join(', ');
+    throw new Error(
+      `All configured AI keys are exhausted, in cooldown, or invalid [${summary}]. Open Settings → AI Story Keys & Quota to swap/add a fresh key.`
+    );
+  }
 
   const errors: string[] = [];
 
-  for (const provider of order) {
-    if (provider === 'gemini' && geminiKey) {
-      try {
-        const data = (await callGeminiJson(params, geminiKey, settings.gemini_model)) as T;
-        return { data, provider: 'gemini', model: settings.gemini_model };
-      } catch (err) {
-        const msg = (err as Error).message;
-        errors.push(`gemini: ${msg}`);
-        logger.log(
-          params.nodeId || 'system',
-          `Gemini call failed, trying fallback if configured: ${msg}`,
-          'warn',
-          params.episodeId ?? null
-        );
-      }
-    }
-
-    if (provider === 'groq' && groqKey) {
-      try {
-        const data = (await callGroqJson(params, groqKey, settings.groq_model)) as T;
-        return { data, provider: 'groq', model: settings.groq_model };
-      } catch (err) {
-        const msg = (err as Error).message;
-        errors.push(`groq: ${msg}`);
-        logger.log(
-          params.nodeId || 'system',
-          `Groq call failed: ${msg}`,
-          'warn',
-          params.episodeId ?? null
-        );
-      }
+  for (const keyRow of candidates) {
+    const model = resolveModelForProvider(keyRow.provider, settings, keyRow.model_override);
+    try {
+      const result = await invokeSingleKey(keyRow.provider, params, keyRow.api_key, model);
+      recordKeySuccess(
+        keyRow.id,
+        result.tokensUsed,
+        result.headerRemaining,
+        result.headerLimit
+      );
+      return {
+        data: result.data as T,
+        provider: keyRow.provider,
+        model,
+        keyLabel: keyRow.label,
+      };
+    } catch (err) {
+      const msg = (err as Error).message;
+      const status = err instanceof LlmProviderHttpError ? err.status : 0;
+      const retryAfterSec = err instanceof LlmProviderHttpError ? err.retryAfterSec : undefined;
+      const nextStatus = recordKeyFailure(keyRow.id, status, msg, retryAfterSec);
+      errors.push(`${keyRow.label}: ${msg}`);
+      logger.log(
+        params.nodeId || 'system',
+        `${keyRow.label} (${keyRow.provider}/${model}) failed [${nextStatus}] — auto-rotating to next key: ${msg}`,
+        'warn',
+        params.episodeId ?? null,
+        null,
+        { refresh: true }
+      );
     }
   }
 
-  if (errors.length === 0) {
-    throw new Error('No GEMINI_API_KEY or GROQ_API_KEY configured in .env or Studio Settings.');
+  throw new Error(
+    `All available AI keys failed (${errors.join(' | ')}). Swap or add a fresh key in AI Quota Manager.`
+  );
+}
+
+export async function testApiKeyInPool(keyId: string): Promise<{
+  ok: boolean;
+  provider: LlmProvider;
+  model: string;
+  tokensUsed: number;
+  message: string;
+}> {
+  const row = getInternalApiKeyById(keyId);
+  if (!row) {
+    throw new Error('API key slot not found.');
   }
-  throw new Error(`All configured LLM providers failed (${errors.join(' | ')})`);
+  const settings = getStudioSettings();
+  const model = resolveModelForProvider(row.provider, settings, row.model_override);
+
+  try {
+    const result = await invokeSingleKey(
+      row.provider,
+      {
+        systemPrompt: 'Respond with valid JSON only: {"ok": true, "ready": true}',
+        userPrompt: 'Ping check. Reply with {"ok": true, "ready": true}.',
+        temperature: 0.1,
+      },
+      row.api_key,
+      model
+    );
+    recordKeySuccess(row.id, result.tokensUsed, result.headerRemaining, result.headerLimit);
+    return {
+      ok: true,
+      provider: row.provider,
+      model,
+      tokensUsed: result.tokensUsed,
+      message: `${row.label} verified (${model}) — ready for stories!`,
+    };
+  } catch (err) {
+    const msg = (err as Error).message;
+    const status = err instanceof LlmProviderHttpError ? err.status : 0;
+    const retryAfterSec = err instanceof LlmProviderHttpError ? err.retryAfterSec : undefined;
+    recordKeyFailure(row.id, status, msg, retryAfterSec);
+    return {
+      ok: false,
+      provider: row.provider,
+      model,
+      tokensUsed: 0,
+      message: msg,
+    };
+  }
 }
 
 export async function callGeminiVisionJson<T = Record<string, unknown>>(params: {
@@ -171,56 +368,76 @@ export async function callGeminiVisionJson<T = Record<string, unknown>>(params: 
   imagePath: string;
 }): Promise<{ data: T; model: string }> {
   const settings = getStudioSettings();
-  const geminiKey = getEffectiveSecret('gemini_api_key', config.geminiApiKey);
-  if (!geminiKey) {
-    throw new Error('GEMINI_API_KEY is required for Gemini Vision QA check.');
+  const candidates = getCandidateKeysForProvider('gemini');
+  if (candidates.length === 0) {
+    throw new Error('Active GEMINI_API_KEY is required for Gemini Vision QA check.');
   }
 
   const bytes = fs.readFileSync(params.imagePath);
   const ext = path.extname(params.imagePath).toLowerCase();
   const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    settings.gemini_model
-  )}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+  const errors: string[] = [];
+  for (const keyRow of candidates) {
+    const model = resolveModelForProvider('gemini', settings, keyRow.model_override);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(keyRow.api_key)}`;
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: params.prompt },
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
             {
-              inlineData: {
-                mimeType,
-                data: bytes.toString('base64'),
-              },
+              role: 'user',
+              parts: [
+                { text: params.prompt },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: bytes.toString('base64'),
+                  },
+                },
+              ],
             },
           ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
 
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Gemini Vision API ${res.status}: ${body.slice(0, 240)}`);
+      if (!res.ok) {
+        const body = await res.text();
+        throw new LlmProviderHttpError(
+          `Gemini Vision API ${res.status}: ${body.slice(0, 240)}`,
+          res.status,
+          parseRetryAfter(res.headers)
+        );
+      }
+
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: { totalTokenCount?: number };
+      };
+      const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        throw new Error('Gemini Vision returned empty text.');
+      }
+
+      recordKeySuccess(keyRow.id, json.usageMetadata?.totalTokenCount ?? 0);
+      return { data: extractJsonObject(text) as T, model };
+    } catch (err) {
+      const msg = (err as Error).message;
+      const status = err instanceof LlmProviderHttpError ? err.status : 0;
+      const retryAfterSec = err instanceof LlmProviderHttpError ? err.retryAfterSec : undefined;
+      recordKeyFailure(keyRow.id, status, msg, retryAfterSec);
+      errors.push(`${keyRow.label}: ${msg}`);
+    }
   }
 
-  const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) {
-    throw new Error('Gemini Vision returned empty text.');
-  }
-
-  return { data: extractJsonObject(text) as T, model: settings.gemini_model };
+  throw new Error(`All Gemini Vision keys failed (${errors.join(' | ')})`);
 }

@@ -14,65 +14,70 @@ export interface CharacterAssetConfig {
   tieColor: string;
   lapelAccentColor: string;
   posePresets: Partial<Record<CharacterAction, CharacterPosePreset>>;
-  /**
-   * Optional prop anchor tweaks so swapping character rig proportions never clips props.
-   */
   propAnchors: Partial<Record<Exclude<PropId, 'none'>, { dx: number; dy: number; rot: number }>>;
 }
 
 const DEFAULT_PROP_ANCHORS: CharacterAssetConfig['propAnchors'] = {
-  phone: { dx: 1, dy: -2, rot: -18 },
+  phone: { dx: 2, dy: -2, rot: -14 },
   coffee: { dx: 2, dy: -4, rot: 0 },
-  check_receipt: { dx: -1, dy: -1, rot: -8 },
+  check_receipt: { dx: -2, dy: -2, rot: -8 },
   folder: { dx: -1, dy: -1, rot: 0 },
 };
 
-/**
- * Modular per-character visual & pose asset registry.
- * Add or swap entries keyed by `CharacterAppearance.id` (`char_maya`, `char_greg`, etc.)
- * without modifying IK joints or lip-sync rendering.
- */
 export const CHARACTER_ASSET_REGISTRY: Record<string, Partial<CharacterAssetConfig>> = {
   char_maya: {
     id: 'char_maya',
-    headRadius: 78,
-    limbStrokeWidth: 7,
+    headRadius: 80,
+    limbStrokeWidth: 5.8,
     hasLashes: true,
-    lapelAccentColor: '#E2E8F0',
+    lapelAccentColor: '#3B82F6',
     posePresets: {
-      hold_receipt: { headTiltBias: 2.2, gestureScale: 1.05 },
-      point: { headTiltBias: 3.0, bodyLeanBias: 2.2, gestureScale: 1.1 },
+      hold_receipt: { headTiltBias: 1.8, gestureScale: 1.04 },
+      point: { headTiltBias: 2.5, bodyLeanBias: 1.8, gestureScale: 1.08 },
+      typing: { headTiltBias: 2.0, bodyLeanBias: 2.5, gestureScale: 0.85 },
     },
   },
   char_greg: {
     id: 'char_greg',
-    headRadius: 79,
-    limbStrokeWidth: 7.2,
+    headRadius: 80,
+    limbStrokeWidth: 6.2,
     hasLashes: false,
     tieColor: '#3B82F6',
     posePresets: {
-      shrug: { headTiltBias: 4.5, gestureScale: 0.92 },
-      talk_on_phone: { headTiltBias: -2.8, gestureScale: 0.9 },
+      shrug: { headTiltBias: 3.5, gestureScale: 0.92 },
+      talk_on_phone: { headTiltBias: -2.4, gestureScale: 0.9 },
     },
   },
   char_evelyn: {
     id: 'char_evelyn',
-    headRadius: 77,
-    limbStrokeWidth: 6.8,
+    headRadius: 79,
+    limbStrokeWidth: 5.8,
     hasLashes: true,
     posePresets: {
-      nod: { headTiltBias: 1.5, gestureScale: 0.95 },
-      idle: { headTiltBias: 1.2, gestureScale: 0.9 },
+      nod: { headTiltBias: 1.4, gestureScale: 0.95 },
+      idle: { headTiltBias: 1.0, gestureScale: 0.92 },
+      hand_on_chin: { headTiltBias: -2.2, gestureScale: 0.9 },
+    },
+  },
+  char_claire: {
+    id: 'char_claire',
+    headRadius: 80,
+    limbStrokeWidth: 5.8,
+    hasLashes: true,
+    tieColor: '#1D4ED8',
+    posePresets: {
+      talk_on_phone: { headTiltBias: -1.8, gestureScale: 0.98 },
+      hold_receipt: { headTiltBias: 1.5, gestureScale: 1.0 },
     },
   },
   char_devon: {
     id: 'char_devon',
-    headRadius: 78,
-    limbStrokeWidth: 7.2,
+    headRadius: 80,
+    limbStrokeWidth: 6.2,
     hasLashes: false,
     posePresets: {
-      walk_in: { gestureScale: 1.12 },
-      point: { bodyLeanBias: 2.8, gestureScale: 1.1 },
+      walk_in: { gestureScale: 1.08 },
+      point: { bodyLeanBias: 2.2, gestureScale: 1.06 },
     },
   },
 };
@@ -87,11 +92,11 @@ export function getCharacterAssetConfig(character: CharacterAppearance): Charact
 
   return {
     id: character.id,
-    headRadius: override.headRadius ?? 78,
-    limbStrokeWidth: override.limbStrokeWidth ?? 7,
+    headRadius: override.headRadius ?? 80,
+    limbStrokeWidth: override.limbStrokeWidth ?? 5.8,
     hasLashes: override.hasLashes ?? inferredLashes,
-    tieColor: override.tieColor ?? '#3B82F6',
-    lapelAccentColor: override.lapelAccentColor ?? '#E2E8F0',
+    tieColor: override.tieColor ?? '#2563EB',
+    lapelAccentColor: override.lapelAccentColor ?? '#3B82F6',
     posePresets: override.posePresets ?? {},
     propAnchors: {
       ...DEFAULT_PROP_ANCHORS,
@@ -101,8 +106,10 @@ export function getCharacterAssetConfig(character: CharacterAppearance): Charact
 }
 
 export function getListenerReactionEmotion(speakerEmotion: CharacterEmotion): CharacterEmotion {
-  if (speakerEmotion === 'smug') return 'annoyed';
+  if (speakerEmotion === 'smug') return 'skeptical';
   if (speakerEmotion === 'angry') return 'worried';
-  if (speakerEmotion === 'shocked') return 'worried';
-  return 'annoyed';
+  if (speakerEmotion === 'shocked') return 'skeptical';
+  if (speakerEmotion === 'worried') return 'skeptical';
+  if (speakerEmotion === 'skeptical') return 'annoyed';
+  return 'neutral';
 }

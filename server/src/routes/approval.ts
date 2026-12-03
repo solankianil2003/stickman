@@ -3,6 +3,7 @@ import type { ApprovalAction, EpisodeMetadata } from '@stickman/shared';
 import { getDb } from '../db/index.js';
 import {
   applyApprovalDecision,
+  autoOptimizeEpisodeSeo,
   buildDefaultMetadata,
   getEpisodeRow,
   updateEpisodeMetadata,
@@ -147,7 +148,8 @@ approvalRouter.post('/:episodeId/upload', async (req, res) => {
 approvalRouter.put('/:episodeId/metadata', (req, res) => {
   try {
     const { episodeId } = req.params;
-    const { title, description, hashtags, tags } = req.body as Partial<EpisodeMetadata>;
+    const { title, description, hashtags, tags, keywords, comment_hook } =
+      req.body as Partial<EpisodeMetadata>;
     const episode = getEpisodeRow(episodeId);
     const current = buildDefaultMetadata(episode);
 
@@ -158,10 +160,22 @@ approvalRouter.put('/:episodeId/metadata', (req, res) => {
         description: description ?? current.description,
         hashtags: Array.isArray(hashtags) ? hashtags : current.hashtags,
         tags: Array.isArray(tags) ? tags : current.tags,
+        keywords: Array.isArray(keywords) ? keywords : current.keywords,
+        comment_hook: comment_hook ?? current.comment_hook,
       },
       'Web Operator'
     );
     res.json({ ok: true, metadata: updated });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+approvalRouter.post('/:episodeId/optimize-seo', (req, res) => {
+  try {
+    const { episodeId } = req.params;
+    const metadata = autoOptimizeEpisodeSeo(episodeId);
+    res.json({ ok: true, metadata });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

@@ -21,6 +21,7 @@ import { analyzeEpisodeAnalytics } from './analyticsService.js';
 import { buildDefaultMetadata, markPendingApproval } from './approvalService.js';
 import { logger } from './logger.js';
 import { runRemotionRender } from './renderService.js';
+import { scoreShortsMetadata } from './seoScorer.js';
 import {
   ensureRegistryCharacters,
   runResearchAndIdea,
@@ -30,7 +31,17 @@ import {
 import { sendForApproval, telegramBot } from './telegramBot.js';
 import { runTtsAndLipSync } from './ttsService.js';
 import { runVisionCheck } from './visionQaService.js';
-import { uploadEpisodeToYouTube } from './youtubeUploadService.js';
+import { getStudioSettings } from './settingsStore.js';
+import {
+  findYouTubeStoryOverlap,
+  getCachedYouTubeChannelVideos,
+  syncYouTubeChannelVideos,
+} from './youtubeChannelHistoryService.js';
+import {
+  computeNextUsPeakSlot,
+  formatEasternSlotLabel,
+  uploadEpisodeToYouTube,
+} from './youtubeUploadService.js';
 
 interface EpisodeRow {
   id: string;
@@ -60,11 +71,22 @@ interface EpisodeRow {
 }
 
 function mapEpisode(row: EpisodeRow): Episode {
+  const parsedMeta = row.metadata_json ? (JSON.parse(row.metadata_json) as EpisodeMetadata) : null;
+  if (parsedMeta && !parsedMeta.seo) {
+    parsedMeta.seo = scoreShortsMetadata(parsedMeta, {
+      episodeTitle: row.title,
+      partNumber: row.part_number,
+      isFinalPart: Boolean(row.is_final_part),
+      hook: row.hook,
+      povHeader: row.pov_header,
+      cliffhanger: row.cliffhanger,
+    });
+  }
   return {
     ...row,
     is_final_part: Boolean(row.is_final_part),
     script_json: row.script_json ? (JSON.parse(row.script_json) as DirectorScene[]) : null,
-    metadata_json: row.metadata_json ? (JSON.parse(row.metadata_json) as EpisodeMetadata) : null,
+    metadata_json: parsedMeta,
     youtube_url: row.youtube_url ?? (row.youtube_video_id ? `https://youtube.com/shorts/${row.youtube_video_id}` : null),
     analytics_json: row.analytics_json
       ? (JSON.parse(row.analytics_json) as EpisodeAnalyticsSnapshot)
@@ -127,12 +149,18 @@ class PipelineOrchestrator {
   }
 
   getState(seriesId?: string, episodeId?: string): PipelineStateResponse {
+    void syncYouTubeChannelVideos(false).catch(() => {});
+
     const db = getDb();
     const series = db
       .prepare(`SELECT * FROM series ORDER BY created_at DESC`)
       .all() as Series[];
 
-    const selectedSeries = series.find((s) => s.id === seriesId) ?? series[0] ?? null;
+    const selectedSeries =
+      (seriesId ? series.find((s) => s.id === seriesId) : undefined) ??
+      series.find((s) => s.status === 'active') ??
+      series[0] ??
+      null;
 
     if (selectedSeries) {
       ensureRegistryCharacters(selectedSeries.id);
@@ -182,6 +210,25 @@ class PipelineOrchestrator {
       ? this.isSeriesFinished(selectedSeries.id)
       : false;
 
+    const youtubeChannelVideos = getCachedYouTubeChannelVideos();
+    const selectedSeriesUploadedMatch =
+      selectedSeries && !selectedEpisode?.youtube_video_id
+        ? findYouTubeStoryOverlap({
+            title: selectedSeries.title,
+            premise: selectedSeries.premise,
+            hook: selectedEpisode?.hook,
+          }).reason
+        : null;
+
+    const settings = getStudioSettings();
+    const nextPeakSlotUtc = computeNextUsPeakSlot(
+      settings.youtube_peak_hours_est,
+      undefined,
+      new Date(),
+      selectedEpisode?.id
+    );
+    const nextPeakSlotEstLabel = formatEasternSlotLabel(nextPeakSlotUtc);
+
     return {
       series,
       selectedSeries,
@@ -190,6 +237,10 @@ class PipelineOrchestrator {
       canQueueNextPart: nextCheck.allowed,
       nextPartBlockReason: nextCheck.reason,
       seriesFinished,
+      youtubeChannelVideos,
+      selectedSeriesUploadedMatch,
+      nextPeakSlotUtc,
+      nextPeakSlotEstLabel,
       characters,
       lessons,
       nodes,
@@ -838,7 +889,10 @@ class PipelineOrchestrator {
     if (targetEpisodeId) {
       const ep = db
         .prepare(
-          `SELECT id, series_id, part_number, status, approval_status, youtube_video_id FROM episodes WHERE id = ?`
+          `SELECT e.id, e.series_id, e.part_number, e.status, e.approval_status, e.youtube_video_id, e.hook, s.title as series_title, s.premise as series_premise
+           FROM episodes e
+           JOIN series s ON s.id = e.series_id
+           WHERE e.id = ?`
         )
         .get(targetEpisodeId) as
         | {
@@ -848,10 +902,40 @@ class PipelineOrchestrator {
             status: string;
             approval_status: string;
             youtube_video_id: string | null;
+            hook: string;
+            series_title: string;
+            series_premise: string;
           }
         | undefined;
       if (ep) {
         contextSeriesId = ep.series_id;
+        const ytOverlap = !ep.youtube_video_id
+          ? findYouTubeStoryOverlap({
+              title: ep.series_title,
+              premise: ep.series_premise,
+              hook: ep.hook,
+            })
+          : { matched: false, reason: null };
+
+        if (ytOverlap.matched) {
+          db.prepare(`UPDATE series SET status = 'completed', updated_at = datetime('now') WHERE id = ?`).run(
+            ep.series_id
+          );
+          logger.log(
+            'research_idea',
+            `Skipped "${ep.series_title}" on Resume — ${ytOverlap.reason}. Starting a brand-new story instead!`,
+            'warn',
+            ep.id
+          );
+          this.isRunning = true;
+          const started = this.createNewStorySeries({ autoRun: true });
+          return {
+            ...this.getFlags(),
+            createdSeriesId: started.series.id,
+            createdEpisodeId: started.episode.id,
+          };
+        }
+
         const alreadyDone =
           ep.status === 'published' || ep.status === 'scheduled' || Boolean(ep.youtube_video_id);
         if (alreadyDone && ep.approval_status !== 'denied_retry') {
@@ -862,7 +946,7 @@ class PipelineOrchestrator {
 
     if (!contextSeriesId) {
       const activeSeries = db
-        .prepare(`SELECT id FROM series ORDER BY created_at DESC LIMIT 1`)
+        .prepare(`SELECT id FROM series WHERE status = 'active' ORDER BY created_at DESC LIMIT 1`)
         .get() as { id: string } | undefined;
       contextSeriesId = activeSeries?.id;
     }

@@ -1,9 +1,9 @@
 import { Router } from 'express';
-import { config } from '../config.js';
 import { logger } from '../services/logger.js';
 import {
   disconnectYouTube,
   generateYouTubeAuthUrl,
+  getRequestOrigin,
   getYouTubeAuthStatus,
   getYouTubeOAuthConfig,
   handleYouTubeOAuthCallback,
@@ -38,7 +38,7 @@ function renderOAuthHtml(title: string, message: string, ok: boolean, channelTit
     <div class="badge">${ok ? 'Connected' : 'OAuth Error'}</div>
     <h1>${title}</h1>
     <p>${message}</p>
-    <a href="${config.webOrigin}">Return to Studio</a>
+    <a href="/">Return to Studio</a>
   </div>
   <script>
     try {
@@ -54,7 +54,8 @@ function renderOAuthHtml(title: string, message: string, ok: boolean, channelTit
 
 authRouter.get('/youtube', async (req, res) => {
   try {
-    const { configured } = getYouTubeOAuthConfig();
+    const origin = getRequestOrigin(req);
+    const { configured } = getYouTubeOAuthConfig(origin);
     if (!configured) {
       const errorMsg =
         'YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET are not configured in .env or Settings.';
@@ -66,7 +67,7 @@ authRouter.get('/youtube', async (req, res) => {
       return;
     }
 
-    const { url } = await generateYouTubeAuthUrl();
+    const { url } = await generateYouTubeAuthUrl(origin);
     if (req.query.format === 'json') {
       res.json({ url });
       return;
@@ -103,7 +104,8 @@ authRouter.get('/youtube/callback', async (req, res) => {
   }
 
   try {
-    const result = await handleYouTubeOAuthCallback(code, state);
+    const origin = getRequestOrigin(req);
+    const result = await handleYouTubeOAuthCallback(code, state, origin);
     const msg = result.channelTitle
       ? `Connected YouTube channel "${result.channelTitle}". Offline refresh token saved in local SQLite.`
       : 'YouTube OAuth2 connected and offline refresh token saved in local SQLite.';
@@ -117,12 +119,12 @@ authRouter.get('/youtube/callback', async (req, res) => {
 
 authRouter.get('/youtube/status', async (req, res) => {
   const forceVerify = req.query.verify === '1' || req.query.verify === 'true';
-  const status = await getYouTubeAuthStatus(forceVerify);
+  const status = await getYouTubeAuthStatus(forceVerify, getRequestOrigin(req));
   res.json(status);
 });
 
-authRouter.post('/youtube/disconnect', async (_req, res) => {
+authRouter.post('/youtube/disconnect', async (req, res) => {
   await disconnectYouTube();
-  const status = await getYouTubeAuthStatus(false);
+  const status = await getYouTubeAuthStatus(false, getRequestOrigin(req));
   res.json({ ok: true, status });
 });

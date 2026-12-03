@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { getEpisodeRow } from '../services/approvalService.js';
 import { runRemotionRender } from '../services/renderService.js';
+import { runTtsAndLipSync } from '../services/ttsService.js';
 
 export const renderRouter = Router();
 
@@ -25,6 +26,13 @@ renderRouter.post('/preview', async (req, res) => {
         return;
       }
       targetId = first.id;
+    }
+
+    if (!useSample) {
+      const ep = getEpisodeRow(targetId);
+      if (ep.script_json && (!ep.audio_manifest_path || !fs.existsSync(ep.audio_manifest_path))) {
+        await runTtsAndLipSync(targetId);
+      }
     }
 
     const { videoPath } = await runRemotionRender(targetId, { useSample });

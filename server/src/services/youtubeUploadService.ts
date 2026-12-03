@@ -57,10 +57,47 @@ function easternWallTimeToUtc(
   return guess;
 }
 
+export function formatEasternSlotLabel(utcIso: string): string {
+  const date = new Date(utcIso);
+  if (Number.isNaN(date.getTime())) return utcIso;
+  const formatted = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+    timeZoneName: 'short',
+  }).format(date);
+  return formatted;
+}
+
+function getOccupiedScheduleTimesMs(excludeEpisodeId?: string): number[] {
+  try {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT id, scheduled_at FROM episodes
+         WHERE scheduled_at IS NOT NULL
+           AND status IN ('scheduled', 'awaiting_approval', 'approved')`
+      )
+      .all() as Array<{ id: string; scheduled_at: string }>;
+
+    return rows
+      .filter((r) => !excludeEpisodeId || r.id !== excludeEpisodeId)
+      .map((r) => new Date(r.scheduled_at).getTime())
+      .filter((ms) => Number.isFinite(ms));
+  } catch {
+    return [];
+  }
+}
+
 export function computeNextUsPeakSlot(
-  peakHoursStr = '12:00,18:00',
+  peakHoursStr = '11:30,15:30,18:30,20:30',
   customScheduleIso?: string,
-  nowDate = new Date()
+  nowDate = new Date(),
+  excludeEpisodeId?: string
 ): string {
   if (customScheduleIso) {
     const parsed = new Date(customScheduleIso);
@@ -75,18 +112,28 @@ export function computeNextUsPeakSlot(
     .map((s) => {
       const [h, m] = s.split(':').map((n) => Number(n));
       return {
-        hour: Number.isFinite(h) && h >= 0 && h <= 23 ? h : 12,
-        minute: Number.isFinite(m) && m >= 0 && m <= 59 ? m : 0,
+        hour: Number.isFinite(h) && h >= 0 && h <= 23 ? h : 11,
+        minute: Number.isFinite(m) && m >= 0 && m <= 59 ? m : 30,
       };
     })
     .filter((s, idx, arr) => arr.findIndex((x) => x.hour === s.hour && x.minute === s.minute) === idx);
 
-  const slots = parsedSlots.length > 0 ? parsedSlots : [{ hour: 12, minute: 0 }, { hour: 18, minute: 0 }];
+  const slots =
+    parsedSlots.length > 0
+      ? parsedSlots
+      : [
+          { hour: 11, minute: 30 },
+          { hour: 15, minute: 30 },
+          { hour: 18, minute: 30 },
+          { hour: 20, minute: 30 },
+        ];
   const minTime = nowDate.getTime() + 15 * 60_000;
   const nyNow = parseEasternParts(nowDate);
+  const occupiedMs = getOccupiedScheduleTimesMs(excludeEpisodeId);
+  const collisionWindowMs = 90 * 60_000;
 
   const candidates: Date[] = [];
-  for (let dayOffset = 0; dayOffset <= 2; dayOffset++) {
+  for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
     const baseDay = new Date(Date.UTC(nyNow.year, nyNow.month - 1, nyNow.day + dayOffset, 12, 0));
     const y = baseDay.getUTCFullYear();
     const m = baseDay.getUTCMonth() + 1;
@@ -100,7 +147,10 @@ export function computeNextUsPeakSlot(
   }
 
   candidates.sort((a, b) => a.getTime() - b.getTime());
-  return (candidates[0] ?? new Date(nowDate.getTime() + 2 * 3600_000)).toISOString();
+  const available = candidates.find(
+    (c) => !occupiedMs.some((occ) => Math.abs(occ - c.getTime()) < collisionWindowMs)
+  );
+  return (available ?? candidates[0] ?? new Date(nowDate.getTime() + 2 * 3600_000)).toISOString();
 }
 
 export function buildYouTubeUploadRequest(
@@ -139,7 +189,12 @@ export function buildYouTubeUploadRequest(
   const hashtagsLine = metadata.hashtags
     .map((h) => (h.startsWith('#') ? h : `#${h}`))
     .join(' ');
-  const description = `${metadata.description.trim()}\n\n${hashtagsLine}`.trim().slice(0, 5000);
+  const descRaw = metadata.description.trim();
+  const description = (
+    /#shorts/i.test(descRaw) ? descRaw : `${descRaw}\n\n${hashtagsLine}`
+  )
+    .trim()
+    .slice(0, 5000);
 
   // YouTube limits total combined tags length to 500 chars
   const tags: string[] = [];
@@ -155,7 +210,7 @@ export function buildYouTubeUploadRequest(
   const settings = getStudioSettings();
   const scheduledAt =
     mode === 'schedule'
-      ? computeNextUsPeakSlot(settings.youtube_peak_hours_est, customScheduleIso)
+      ? computeNextUsPeakSlot(settings.youtube_peak_hours_est, customScheduleIso, new Date(), episodeId)
       : null;
 
   return {
@@ -270,6 +325,24 @@ export async function uploadEpisodeToYouTube(
             updated_at = datetime('now')
         WHERE id = ?
       `).run(videoId, youtubeUrl, nextStatus, scheduledAt, publishedAt, episodeId);
+
+      db.prepare(`
+        INSERT INTO youtube_channel_videos (
+          video_id, channel_id, title, description, tags_json, published_at, privacy_status, synced_at
+        ) VALUES (?, NULL, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(video_id) DO UPDATE SET
+          title = excluded.title,
+          description = excluded.description,
+          privacy_status = excluded.privacy_status,
+          synced_at = datetime('now')
+      `).run(
+        videoId,
+        requestBody.snippet.title,
+        requestBody.snippet.description,
+        JSON.stringify(requestBody.snippet.tags),
+        publishedAt ?? scheduledAt ?? new Date().toISOString(),
+        requestBody.status.privacyStatus
+      );
 
       db.prepare(`
         UPDATE jobs

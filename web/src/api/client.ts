@@ -1,7 +1,10 @@
 import type {
+  AiQuotaOverview,
+  ApiKeySummary,
   ApprovalAction,
   EpisodeMetadata,
   IntegrationBadge,
+  LlmProvider,
   LogEntry,
   PipelineStateResponse,
   StudioSettings,
@@ -43,6 +46,7 @@ export const api = {
     jsonFetch<{
       ok: boolean;
       badges: IntegrationBadge[];
+      aiQuota: AiQuotaOverview;
       isRunning: boolean;
       pollingActive: boolean;
       youtubeAuth: YouTubeAuthStatus;
@@ -72,6 +76,22 @@ export const api = {
       }
     ),
 
+  syncYouTubeHistory: () =>
+    jsonFetch<{
+      ok: boolean;
+      videos: import('@stickman/shared').YouTubeChannelVideo[];
+      skippedSeriesIds: string[];
+      syncedFromApi: boolean;
+      error?: string;
+    }>('/api/series/sync-youtube', {
+      method: 'POST',
+    }),
+
+  skipSeries: (seriesId: string) =>
+    jsonFetch<{ ok: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/skip`, {
+      method: 'POST',
+    }),
+
   planEpisode: (episodeId: string) =>
     jsonFetch('/api/pipeline/plan', {
       method: 'POST',
@@ -97,13 +117,73 @@ export const api = {
 
   getLogs: (limit = 120) => jsonFetch<{ logs: LogEntry[] }>(`/api/logs?limit=${limit}`),
 
-  getSettings: () => jsonFetch<{ settings: StudioSettings }>('/api/settings'),
+  getSettings: () =>
+    jsonFetch<{ settings: StudioSettings; aiQuota: AiQuotaOverview }>('/api/settings'),
 
   saveSettings: (payload: Record<string, string>) =>
-    jsonFetch<{ settings: StudioSettings }>('/api/settings', {
+    jsonFetch<{ settings: StudioSettings; aiQuota: AiQuotaOverview }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  getApiKeys: () =>
+    jsonFetch<{ keys: ApiKeySummary[]; overview: AiQuotaOverview }>('/api/settings/keys'),
+
+  addApiKeys: (payload: {
+    provider: LlmProvider;
+    apiKeysText: string;
+    label?: string;
+    dailyLimitEst?: number;
+    modelOverride?: string | null;
+  }) =>
+    jsonFetch<{ added: ApiKeySummary[]; keys: ApiKeySummary[]; overview: AiQuotaOverview }>(
+      '/api/settings/keys',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  updateApiKey: (
+    id: string,
+    payload: {
+      apiKey?: string;
+      label?: string;
+      dailyLimitEst?: number;
+      modelOverride?: string | null;
+      resetQuota?: boolean;
+    }
+  ) =>
+    jsonFetch<{ key: ApiKeySummary; keys: ApiKeySummary[]; overview: AiQuotaOverview }>(
+      `/api/settings/keys/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  testApiKey: (id: string) =>
+    jsonFetch<{
+      result: {
+        ok: boolean;
+        provider: LlmProvider;
+        model: string;
+        tokensUsed: number;
+        message: string;
+      };
+      keys: ApiKeySummary[];
+      overview: AiQuotaOverview;
+    }>(`/api/settings/keys/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }),
+
+  deleteApiKey: (id: string) =>
+    jsonFetch<{ ok: boolean; keys: ApiKeySummary[]; overview: AiQuotaOverview }>(
+      `/api/settings/keys/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
 
   getYouTubeAuthStatus: (verify = false) =>
     jsonFetch<YouTubeAuthStatus>(`/auth/youtube/status${verify ? '?verify=1' : ''}`),
@@ -144,6 +224,14 @@ export const api = {
       {
         method: 'PUT',
         body: JSON.stringify(metadata),
+      }
+    ),
+
+  optimizeSeo: (episodeId: string) =>
+    jsonFetch<{ ok: boolean; metadata: EpisodeMetadata }>(
+      `/api/approval/${encodeURIComponent(episodeId)}/optimize-seo`,
+      {
+        method: 'POST',
       }
     ),
 

@@ -7,7 +7,7 @@ import { getDb } from '../db/index.js';
 import { callGeminiVisionJson } from './llmClient.js';
 import { logger } from './logger.js';
 import { runRemotionRender } from './renderService.js';
-import { getEffectiveSecret } from './settingsStore.js';
+import { hasAnyKeyForProvider } from './apiKeyPoolService.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -102,12 +102,12 @@ export async function runVisionCheck(episodeId: string): Promise<{
     episodeId
   );
 
-  const geminiKey = getEffectiveSecret('gemini_api_key', config.geminiApiKey);
+  const hasGeminiKey = hasAnyKeyForProvider('gemini');
   let passed = true;
   let issues: string[] = [];
   let qaSummary = 'Contact sheet generated (6 frames).';
 
-  if (geminiKey) {
+  if (hasGeminiKey) {
     try {
       const { data, model } = await callGeminiVisionJson<{
         passed?: boolean;

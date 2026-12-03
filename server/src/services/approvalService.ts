@@ -10,6 +10,7 @@ import type {
 } from '@stickman/shared';
 import { getDb } from '../db/index.js';
 import { logger } from './logger.js';
+import { optimizeShortsMetadata, scoreShortsMetadata } from './seoScorer.js';
 import { getStudioSettings } from './settingsStore.js';
 import { computeNextUsPeakSlot } from './youtubeUploadService.js';
 
@@ -124,15 +125,32 @@ export function getEpisodeRow(episodeId: string): EpisodeDbRow {
 }
 
 export function buildDefaultMetadata(episode: EpisodeDbRow): EpisodeMetadata {
+  const partLabel = episode.is_final_part
+    ? `Part ${episode.part_number} (Final Part)`
+    : `Part ${episode.part_number}`;
+
   if (episode.metadata_json) {
     try {
       const parsed = JSON.parse(episode.metadata_json) as Partial<EpisodeMetadata>;
       if (parsed.title && parsed.description) {
-        return {
+        const base: EpisodeMetadata = {
           title: parsed.title,
           description: parsed.description,
           hashtags: Array.isArray(parsed.hashtags) ? parsed.hashtags : ['#Shorts', '#Storytime'],
-          tags: Array.isArray(parsed.tags) ? parsed.tags : ['stickman', 'storytime', 'shorts'],
+          tags: Array.isArray(parsed.tags) ? parsed.tags : ['stickman story', 'storytime shorts'],
+          keywords: Array.isArray(parsed.keywords) ? parsed.keywords : undefined,
+          comment_hook: typeof parsed.comment_hook === 'string' ? parsed.comment_hook : undefined,
+        };
+        return {
+          ...base,
+          seo: parsed.seo ?? scoreShortsMetadata(base, {
+            episodeTitle: episode.title,
+            partNumber: episode.part_number,
+            isFinalPart: Boolean(episode.is_final_part),
+            hook: episode.hook,
+            povHeader: episode.pov_header,
+            cliffhanger: episode.cliffhanger,
+          }),
         };
       }
     } catch {
@@ -140,14 +158,27 @@ export function buildDefaultMetadata(episode: EpisodeDbRow): EpisodeMetadata {
     }
   }
 
-  return {
-    title: `${episode.title} #Shorts`,
+  const base: EpisodeMetadata = {
+    title: /\bpart\s*\d+/i.test(episode.title)
+      ? `${episode.title} #Shorts`
+      : `${episode.title} — ${partLabel} #Shorts`,
     description:
       episode.hook ||
       episode.pov_header ||
-      `Part ${episode.part_number} of our stickman story series. Watch until the twist!`,
+      `${partLabel} of our stickman story series. Watch until the twist!`,
     hashtags: ['#Shorts', '#StickmanStory', '#Relatable', '#Storytime'],
     tags: ['stickman story', 'us drama shorts', 'animated storytime', `part ${episode.part_number}`],
+  };
+  return {
+    ...base,
+    seo: scoreShortsMetadata(base, {
+      episodeTitle: episode.title,
+      partNumber: episode.part_number,
+      isFinalPart: Boolean(episode.is_final_part),
+      hook: episode.hook,
+      povHeader: episode.pov_header,
+      cliffhanger: episode.cliffhanger,
+    }),
   };
 }
 
@@ -222,7 +253,12 @@ export function applyApprovalDecision(params: {
     approvalStatus = 'approved_schedule';
     episodeStatus = 'scheduled';
     const settings = getStudioSettings();
-    const peakIso = computeNextUsPeakSlot(settings.youtube_peak_hours_est);
+    const peakIso = computeNextUsPeakSlot(
+      settings.youtube_peak_hours_est,
+      undefined,
+      new Date(),
+      episode.id
+    );
 
     db.transaction(() => {
       db.prepare(`
@@ -492,7 +528,7 @@ export function updateEpisodeMetadata(
   actor = 'Operator'
 ): EpisodeMetadata {
   const db = getDb();
-  getEpisodeRow(episodeId);
+  const episode = getEpisodeRow(episodeId);
   const timestamp = new Date().toISOString();
 
   const normalized: EpisodeMetadata = {
@@ -500,7 +536,17 @@ export function updateEpisodeMetadata(
     description: metadata.description.trim(),
     hashtags: metadata.hashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).filter(Boolean),
     tags: metadata.tags.map((t) => t.trim()).filter(Boolean),
+    keywords: Array.isArray(metadata.keywords) ? metadata.keywords : undefined,
+    comment_hook: metadata.comment_hook?.trim() || undefined,
   };
+  normalized.seo = scoreShortsMetadata(normalized, {
+    episodeTitle: episode.title,
+    partNumber: episode.part_number,
+    isFinalPart: Boolean(episode.is_final_part),
+    hook: episode.hook,
+    povHeader: episode.pov_header,
+    cliffhanger: episode.cliffhanger,
+  });
 
   db.prepare(`
     UPDATE episodes
@@ -512,7 +558,7 @@ export function updateEpisodeMetadata(
 
   logger.log(
     'title_description',
-    `[${timestamp}] Updated metadata for episode ${episodeId} by ${actor}: "${normalized.title}".`,
+    `[${timestamp}] Updated metadata for episode ${episodeId} by ${actor}: "${normalized.title}" (VidIQ SEO ${normalized.seo.overall}/100).`,
     'success',
     episodeId,
     null,
@@ -520,4 +566,63 @@ export function updateEpisodeMetadata(
   );
 
   return normalized;
+}
+
+export function autoOptimizeEpisodeSeo(episodeId: string): EpisodeMetadata {
+  const db = getDb();
+  const episode = getEpisodeRow(episodeId);
+  const series = db
+    .prepare(`SELECT title FROM series WHERE id = ?`)
+    .get(episode.series_id) as { title: string } | undefined;
+
+  const current = buildDefaultMetadata(episode);
+  let dialoguePreview: string[] = [];
+  if (episode.script_json) {
+    try {
+      const scenes = JSON.parse(episode.script_json) as Array<{ dialogue?: string }>;
+      dialoguePreview = scenes.slice(0, 4).map((s) => s.dialogue || '').filter(Boolean);
+    } catch {
+      dialoguePreview = [];
+    }
+  }
+
+  const optimized = optimizeShortsMetadata(current, {
+    seriesTitle: series?.title || episode.title,
+    episodeTitle: episode.title,
+    partNumber: episode.part_number,
+    isFinalPart: Boolean(episode.is_final_part),
+    hook: episode.hook,
+    povHeader: episode.pov_header,
+    cliffhanger: episode.cliffhanger,
+    commentHook: current.comment_hook,
+    dialoguePreview,
+  });
+
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE episodes
+      SET metadata_json = ?,
+          updated_at = datetime('now')
+      WHERE id = ?
+    `).run(JSON.stringify(optimized), episodeId);
+
+    upsertJobState({
+      episodeId,
+      stage: 2,
+      nodeId: 'title_description',
+      status: 'completed',
+      summary: `SEO ${optimized.seo?.overall ?? 100}/100 (Title ${optimized.seo?.titleScore ?? 100} / Desc ${optimized.seo?.descriptionScore ?? 100} / Tags ${optimized.seo?.tagsScore ?? 100})`,
+    });
+  })();
+
+  logger.log(
+    'title_description',
+    `Auto-optimized SEO for Part ${episode.part_number}: Overall ${optimized.seo?.overall}/100 (Title ${optimized.seo?.titleScore}, Desc ${optimized.seo?.descriptionScore}, Tags ${optimized.seo?.tagsScore}).`,
+    'success',
+    episodeId,
+    null,
+    { seo: optimized.seo, refresh: true }
+  );
+
+  return optimized;
 }

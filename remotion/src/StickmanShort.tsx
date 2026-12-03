@@ -11,27 +11,43 @@ import { resolveCharacter } from './characters/registry';
 import { getMouthShapeAtMs } from './utils/lipSync';
 import { BackgroundLayer, ForegroundFurniture } from './components/BackgroundLayer';
 import { StickmanPuppet } from './components/StickmanPuppet';
+import { SceneCalloutLayer } from './components/SceneCalloutLayer';
 import { Overlays } from './components/Overlays';
 
 interface SceneViewProps {
   scene: SceneRenderSegment;
   characters: CharacterAppearance[];
   partNumber: number;
+  isFinalPart?: boolean;
+  isLastScene?: boolean;
   title: string;
   povHeader: string;
+}
+
+interface SlotLayout {
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  behindDesk: boolean;
+  seated: boolean;
+  seatMode: 'chair' | 'sofa';
+  scale: number;
 }
 
 function getCameraTransform(
   shot: CameraShot,
   localFrame: number,
-  durationInFrames: number
+  durationInFrames: number,
+  focusX: number,
+  focusY: number,
+  background: SceneRenderSegment['background']
 ): { scale: number; translateX: number; translateY: number } {
-  const cutPunch = interpolate(localFrame, [0, 10], [1.032, 1], {
+  const cutPunch = interpolate(localFrame, [0, 8], [1.024, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
   });
-  const slowSettle = interpolate(localFrame, [0, Math.max(30, durationInFrames)], [1, 1.028], {
+  const slowSettle = interpolate(localFrame, [0, Math.max(24, durationInFrames)], [1, 1.018], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.inOut(Easing.sin),
@@ -42,18 +58,42 @@ function getCameraTransform(
   }
 
   if (shot === 'medium') {
-    return { scale: 1.11 * cutPunch * (1 + (slowSettle - 1) * 0.5), translateX: 0, translateY: 36 };
+    if (background === 'office_desk' || background === 'living_room_sofa') {
+      return {
+        scale: 1.05 * cutPunch * slowSettle,
+        translateX: 0,
+        translateY: 16,
+      };
+    }
+    return {
+      scale: 1.09 * cutPunch * (1 + (slowSettle - 1) * 0.5),
+      translateX: 0,
+      translateY: 28,
+    };
   }
 
-  // closeup_speaker adds a gentle organic drift + slow push-in so holds feel alive
-  const gentleDrift = Math.sin(localFrame * 0.036) * 5.5;
-  return { scale: 1.23 * cutPunch * slowSettle, translateX: gentleDrift, translateY: 75 };
+  // closeup_speaker / closeup_listener: frame cleanly around focus character's chest/head
+  const targetScale =
+    background === 'office_desk' || background === 'living_room_sofa' ? 1.18 : 1.28;
+  const finalScale = targetScale * cutPunch * slowSettle;
+  const rawShiftX = (540 - focusX) * 0.52;
+  const clampedShiftX = Math.max(-180, Math.min(180, rawShiftX));
+  const targetYShift = background === 'reception_counter' ? 115 : focusY < 1410 ? 75 : 55;
+  const gentleDrift = Math.sin(localFrame * 0.032) * 3.5;
+
+  return {
+    scale: finalScale,
+    translateX: clampedShiftX + gentleDrift,
+    translateY: targetYShift,
+  };
 }
 
 const SceneStage: React.FC<SceneViewProps> = ({
   scene,
   characters,
   partNumber,
+  isFinalPart,
+  isLastScene,
   title,
   povHeader,
 }) => {
@@ -64,13 +104,166 @@ const SceneStage: React.FC<SceneViewProps> = ({
   const present = (scene.characters_present.length > 0
     ? scene.characters_present
     : [scene.active_speaker]
-  ).slice(0, 3);
+  ).slice(0, 4);
 
   const activeIdx = Math.max(
     0,
     present.findIndex((n) => n.toLowerCase() === scene.active_speaker.toLowerCase())
   );
+  const listenerIdx = present.findIndex((_, i) => i !== activeIdx);
   const { mouth } = getMouthShapeAtMs(scene, localMs, fps);
+
+  const isReception = scene.background === 'reception_counter' || scene.background === 'retail_counter';
+  const isOffice = scene.background === 'office_desk' || scene.background === 'courtroom_desk';
+  const isLivingRoom = scene.background === 'living_room_sofa';
+  const isConference = scene.background === 'office_conference' || scene.background === 'suburban_porch';
+  const isTableSet = scene.background === 'coffee_shop' || scene.background === 'apartment_kitchen';
+
+  const getSlot = (idx: number, total: number, isSoloFrame: boolean): SlotLayout => {
+    if (isSoloFrame || total === 1) {
+      if (isOffice) {
+        return {
+          x: 550,
+          y: 1445,
+          facing: -1,
+          behindDesk: true,
+          seated: true,
+          seatMode: 'chair',
+          scale: 1.24,
+        };
+      }
+      if (isLivingRoom) {
+        return {
+          x: 545,
+          y: 1465,
+          facing: -1,
+          behindDesk: false,
+          seated: true,
+          seatMode: 'sofa',
+          scale: 1.18,
+        };
+      }
+      if (isReception) {
+        return idx === 0
+          ? {
+              x: 340,
+              y: 1375,
+              facing: 1,
+              behindDesk: true,
+              seated: false,
+              seatMode: 'chair',
+              scale: 1.22,
+            }
+          : {
+              x: 685,
+              y: 1485,
+              facing: -1,
+              behindDesk: false,
+              seated: false,
+              seatMode: 'chair',
+              scale: 1.18,
+            };
+      }
+      if (isTableSet) {
+        return idx === 0
+          ? {
+              x: 390,
+              y: 1435,
+              facing: 1,
+              behindDesk: true,
+              seated: false,
+              seatMode: 'chair',
+              scale: 1.18,
+            }
+          : {
+              x: 690,
+              y: 1435,
+              facing: -1,
+              behindDesk: true,
+              seated: false,
+              seatMode: 'chair',
+              scale: 1.18,
+            };
+      }
+      if (isConference) {
+        return idx === 0
+          ? {
+              x: 420,
+              y: 1480,
+              facing: 1,
+              behindDesk: false,
+              seated: false,
+              seatMode: 'chair',
+              scale: 1.18,
+            }
+          : {
+              x: 660,
+              y: 1480,
+              facing: -1,
+              behindDesk: false,
+              seated: false,
+              seatMode: 'chair',
+              scale: 1.18,
+            };
+      }
+      return {
+        x: 540,
+        y: 1475,
+        facing: 1,
+        behindDesk: false,
+        seated: false,
+        seatMode: 'chair',
+        scale: 1.16,
+      };
+    }
+
+    if (total === 2) {
+      if (isReception) {
+        return idx === 0
+          ? { x: 300, y: 1390, facing: 1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.14 }
+          : { x: 765, y: 1480, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.14 };
+      }
+      if (isOffice) {
+        return idx === 0
+          ? { x: 550, y: 1445, facing: -1, behindDesk: true, seated: true, seatMode: 'chair', scale: 1.2 }
+          : { x: 865, y: 1495, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.12 };
+      }
+      if (isLivingRoom) {
+        return idx === 0
+          ? { x: 390, y: 1465, facing: 1, behindDesk: false, seated: true, seatMode: 'sofa', scale: 1.14 }
+          : { x: 805, y: 1485, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.12 };
+      }
+      if (isTableSet) {
+        return idx === 0
+          ? { x: 340, y: 1435, facing: 1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.15 }
+          : { x: 745, y: 1435, facing: -1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.15 };
+      }
+      if (isConference) {
+        return idx === 0
+          ? { x: 335, y: 1480, facing: 1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.15 }
+          : { x: 760, y: 1480, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.15 };
+      }
+      return idx === 0
+        ? { x: 325, y: 1475, facing: 1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.12 }
+        : { x: 755, y: 1475, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.12 };
+    }
+
+    if (total >= 4) {
+      return idx === 0
+        ? { x: 185, y: 1475, facing: 1, behindDesk: false, seated: false, seatMode: 'chair', scale: 0.96 }
+        : idx === 1
+          ? { x: 420, y: 1475, facing: 1, behindDesk: false, seated: false, seatMode: 'chair', scale: 0.96 }
+          : idx === 2
+            ? { x: 660, y: 1475, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 0.96 }
+            : { x: 895, y: 1475, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 0.96 };
+    }
+
+    return idx === 0
+      ? { x: 245, y: 1475, facing: 1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.06 }
+      : idx === 1
+        ? { x: 540, y: 1475, facing: 1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.06 }
+        : { x: 835, y: 1475, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.06 };
+  };
 
   if (scene.camera_shot === 'phone_split_cut') {
     const speakerName = present[activeIdx] || scene.active_speaker;
@@ -80,7 +273,6 @@ const SceneStage: React.FC<SceneViewProps> = ({
 
     return (
       <div style={{ position: 'relative', width: 1080, height: 1920, overflow: 'hidden' }}>
-        {/* Left Split Pane: Active Speaker */}
         <div
           style={{
             position: 'absolute',
@@ -91,21 +283,16 @@ const SceneStage: React.FC<SceneViewProps> = ({
             overflow: 'hidden',
           }}
         >
-          <div style={{ transform: 'translate(-290px, 0px)', width: 1080, height: 1920 }}>
-            <BackgroundLayer background={scene.background === 'living_room_sofa' ? 'office_desk' : scene.background} />
+          <div style={{ transform: 'translate(-280px, 0px)', width: 1080, height: 1920 }}>
+            <BackgroundLayer background="office_desk" />
           </div>
-          <svg
-            width={535}
-            height={1920}
-            viewBox="0 0 535 1920"
-            style={{ position: 'absolute', inset: 0 }}
-          >
+          <svg width={535} height={1920} viewBox="0 0 535 1920" style={{ position: 'absolute', inset: 0 }}>
             <StickmanPuppet
               character={speakerChar}
-              x={268}
-              y={1405}
-              scale={1.26}
-              facing={1}
+              x={270}
+              y={1445}
+              scale={1.22}
+              facing={-1}
               frame={localFrame}
               durationInFrames={scene.durationInFrames}
               action={scene.action === 'idle' ? 'talk_on_phone' : scene.action}
@@ -113,13 +300,17 @@ const SceneStage: React.FC<SceneViewProps> = ({
               mouth={mouth}
               prop={scene.prop === 'none' ? 'phone' : scene.prop}
               propLabel={scene.prop_label}
-              isSpeaking={true}
-              seated={scene.background === 'living_room_sofa' || scene.background === 'office_desk'}
+              isSpeaking={!scene.is_reaction_beat}
+              isReactionBeat={scene.is_reaction_beat}
+              seated={true}
+              seatMode="chair"
             />
           </svg>
+          <div style={{ transform: 'translate(-280px, 0px)', width: 1080, height: 1920 }}>
+            <ForegroundFurniture background="office_desk" />
+          </div>
         </div>
 
-        {/* Right Split Pane: Listener */}
         <div
           style={{
             position: 'absolute',
@@ -130,21 +321,16 @@ const SceneStage: React.FC<SceneViewProps> = ({
             overflow: 'hidden',
           }}
         >
-          <div style={{ transform: 'translate(-295px, 0px)', width: 1080, height: 1920 }}>
+          <div style={{ transform: 'translate(-278px, 0px)', width: 1080, height: 1920 }}>
             <BackgroundLayer background="living_room_sofa" />
           </div>
-          <svg
-            width={535}
-            height={1920}
-            viewBox="0 0 535 1920"
-            style={{ position: 'absolute', inset: 0 }}
-          >
+          <svg width={535} height={1920} viewBox="0 0 535 1920" style={{ position: 'absolute', inset: 0 }}>
             <StickmanPuppet
               character={listenerChar}
               x={268}
-              y={1405}
-              scale={1.26}
-              facing={-1}
+              y={1465}
+              scale={1.16}
+              facing={1}
               frame={localFrame}
               durationInFrames={scene.durationInFrames}
               action="talk_on_phone"
@@ -153,6 +339,7 @@ const SceneStage: React.FC<SceneViewProps> = ({
               prop="phone"
               isSpeaking={false}
               seated={true}
+              seatMode="sofa"
             />
           </svg>
         </div>
@@ -171,6 +358,8 @@ const SceneStage: React.FC<SceneViewProps> = ({
 
         <Overlays
           partNumber={partNumber}
+          isFinalPart={isFinalPart}
+          isLastScene={isLastScene}
           title={title}
           povHeader={povHeader}
           scene={scene}
@@ -181,73 +370,24 @@ const SceneStage: React.FC<SceneViewProps> = ({
     );
   }
 
-  const cam = getCameraTransform(scene.camera_shot, localFrame, scene.durationInFrames);
-  const isCloseup = scene.camera_shot === 'closeup_speaker';
+  const isCloseupSpeaker = scene.camera_shot === 'closeup_speaker';
+  const isCloseupListener = scene.camera_shot === 'closeup_listener';
+  const isSoloShot = isCloseupSpeaker || isCloseupListener;
 
-  // In closeup_speaker, render only the active speaker centered cleanly (no clipped bystander limbs!)
-  const visibleNames = isCloseup ? [present[activeIdx] || scene.active_speaker] : present;
+  const focusIndex = isCloseupListener && listenerIdx >= 0 ? listenerIdx : activeIdx;
+  const visibleEntries = isSoloShot
+    ? [{ name: present[focusIndex] || scene.active_speaker, originalIdx: focusIndex }]
+    : present.map((name, idx) => ({ name, originalIdx: idx }));
 
-  const isReception = scene.background === 'reception_counter';
-  const isOffice = scene.background === 'office_desk';
-  const isLivingRoom = scene.background === 'living_room_sofa';
-
-  const getSlot = (idx: number, total: number) => {
-    if (isCloseup || total === 1) {
-      if (isOffice) {
-        return {
-          x: 560,
-          y: 1320,
-          facing: 1 as const,
-          behindDesk: true,
-          seated: true,
-          scale: isCloseup ? 1.24 : 1.18,
-        };
-      }
-      if (isLivingRoom) {
-        return {
-          x: 540,
-          y: 1405,
-          facing: 1 as const,
-          behindDesk: false,
-          seated: true,
-          scale: isCloseup ? 1.24 : 1.18,
-        };
-      }
-      return {
-        x: 540,
-        y: 1395,
-        facing: 1 as const,
-        behindDesk: false,
-        seated: false,
-        scale: isCloseup ? 1.22 : 1.12,
-      };
-    }
-    if (total === 2) {
-      if (isReception) {
-        return idx === 0
-          ? { x: 310, y: 1295, facing: 1 as const, behindDesk: true, seated: false, scale: 1.1 }
-          : { x: 760, y: 1445, facing: -1 as const, behindDesk: false, seated: false, scale: 1.08 };
-      }
-      if (isOffice) {
-        return idx === 0
-          ? { x: 560, y: 1315, facing: -1 as const, behindDesk: true, seated: true, scale: 1.14 }
-          : { x: 845, y: 1455, facing: -1 as const, behindDesk: false, seated: false, scale: 1.08 };
-      }
-      if (isLivingRoom) {
-        return idx === 0
-          ? { x: 375, y: 1405, facing: 1 as const, behindDesk: false, seated: true, scale: 1.12 }
-          : { x: 785, y: 1425, facing: -1 as const, behindDesk: false, seated: false, scale: 1.08 };
-      }
-      return idx === 0
-        ? { x: 320, y: 1410, facing: 1 as const, behindDesk: false, seated: false, scale: 1.1 }
-        : { x: 760, y: 1410, facing: -1 as const, behindDesk: false, seated: false, scale: 1.1 };
-    }
-    return idx === 0
-      ? { x: 240, y: 1395, facing: 1 as const, behindDesk: false, seated: false, scale: 1.05 }
-      : idx === 1
-        ? { x: 540, y: 1395, facing: 1 as const, behindDesk: false, seated: false, scale: 1.05 }
-        : { x: 840, y: 1395, facing: -1 as const, behindDesk: false, seated: false, scale: 1.05 };
-  };
+  const focusSlot = getSlot(focusIndex, present.length, isSoloShot);
+  const cam = getCameraTransform(
+    scene.camera_shot,
+    localFrame,
+    scene.durationInFrames,
+    focusSlot.x,
+    focusSlot.y,
+    scene.background
+  );
 
   const renderCast = (filterBehindDesk: boolean) => (
     <svg
@@ -256,16 +396,17 @@ const SceneStage: React.FC<SceneViewProps> = ({
       viewBox="0 0 1080 1920"
       style={{ position: 'absolute', inset: 0 }}
     >
-      {visibleNames.map((name, idx) => {
-        const slot = getSlot(idx, visibleNames.length);
+      {visibleEntries.map(({ name, originalIdx }) => {
+        const slot = getSlot(originalIdx, present.length, isSoloShot);
         if (slot.behindDesk !== filterBehindDesk) return null;
 
         const char = resolveCharacter(name, characters);
         const isSpeaker = name.toLowerCase() === scene.active_speaker.toLowerCase();
+        const actingSpeaker = !scene.is_reaction_beat && isSpeaker;
 
         return (
           <StickmanPuppet
-            key={char.id + idx}
+            key={`${char.id}_${originalIdx}`}
             character={char}
             x={slot.x}
             y={slot.y}
@@ -273,18 +414,45 @@ const SceneStage: React.FC<SceneViewProps> = ({
             facing={slot.facing}
             frame={localFrame}
             durationInFrames={scene.durationInFrames}
-            action={isSpeaker ? scene.action : 'idle'}
-            emotion={isSpeaker ? scene.emotion : getListenerReactionEmotion(scene.emotion)}
-            mouth={isSpeaker ? mouth : 'closed'}
-            prop={isSpeaker ? scene.prop : 'none'}
-            propLabel={isSpeaker ? scene.prop_label : undefined}
-            isSpeaking={isSpeaker}
+            action={
+              isSpeaker
+                ? scene.action
+                : isCloseupListener
+                  ? scene.action
+                  : 'idle'
+            }
+            emotion={
+              isSpeaker
+                ? scene.emotion
+                : isCloseupListener
+                  ? scene.emotion
+                  : getListenerReactionEmotion(scene.emotion)
+            }
+            mouth={actingSpeaker ? mouth : 'closed'}
+            prop={isSpeaker || isCloseupListener ? scene.prop : 'none'}
+            propLabel={isSpeaker || isCloseupListener ? scene.prop_label : undefined}
+            isSpeaking={actingSpeaker}
+            isReactionBeat={scene.is_reaction_beat}
             seated={slot.seated}
+            seatMode={slot.seatMode}
           />
         );
       })}
     </svg>
   );
+
+  const isBoom = scene.sfx === 'vine_boom';
+  const boomDecay = isBoom && localFrame < 14 ? Math.max(0, 1 - localFrame / 14) : 0;
+  const boomShakeX = boomDecay > 0 ? Math.sin(localFrame * 2.4) * 9 * boomDecay : 0;
+  const boomShakeY = boomDecay > 0 ? Math.cos(localFrame * 2.9) * 6 * boomDecay : 0;
+  const whooshSlideX =
+    scene.sfx === 'whoosh'
+      ? interpolate(localFrame, [0, 7], [48, 0], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+          easing: Easing.out(Easing.cubic),
+        })
+      : 0;
 
   return (
     <div style={{ position: 'relative', width: 1080, height: 1920, overflow: 'hidden' }}>
@@ -292,21 +460,35 @@ const SceneStage: React.FC<SceneViewProps> = ({
         style={{
           width: 1080,
           height: 1920,
-          transform: `translate(${cam.translateX}px, ${cam.translateY}px) scale(${cam.scale})`,
+          transform: `translate(${cam.translateX + boomShakeX + whooshSlideX}px, ${cam.translateY + boomShakeY}px) scale(${cam.scale})`,
           transformOrigin: '540px 960px',
         }}
       >
         <BackgroundLayer background={scene.background} />
-        {/* Characters standing behind counter/desk */}
         {renderCast(true)}
-        {/* Counter / office desk foreground layer */}
         <ForegroundFurniture background={scene.background} />
-        {/* Characters standing in front of counter/desk or open rooms */}
         {renderCast(false)}
       </div>
 
+      {isBoom && boomDecay > 0 && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            background:
+              'radial-gradient(circle, rgba(15,23,42,0) 48%, rgba(15,23,42,0.28) 100%)',
+            opacity: boomDecay,
+          }}
+        />
+      )}
+
+      <SceneCalloutLayer callout={scene.callout} frame={localFrame} fps={fps} />
+
       <Overlays
         partNumber={partNumber}
+        isFinalPart={isFinalPart}
+        isLastScene={isLastScene}
         title={title}
         povHeader={povHeader}
         scene={scene}
@@ -320,7 +502,8 @@ const SceneStage: React.FC<SceneViewProps> = ({
 export const StickmanShort: React.FC<EpisodeRenderProps> = (props) => {
   return (
     <div style={{ width: props.width, height: props.height, backgroundColor: '#F5F1E8' }}>
-      {props.scenes.map((scene) => (
+      {props.bgmPath ? <Audio src={props.bgmPath} volume={0.13} loop /> : null}
+      {props.scenes.map((scene, idx) => (
         <Sequence
           key={scene.scene_id}
           from={scene.startFrame}
@@ -331,6 +514,8 @@ export const StickmanShort: React.FC<EpisodeRenderProps> = (props) => {
             scene={scene}
             characters={props.characters}
             partNumber={props.partNumber}
+            isFinalPart={props.isFinalPart}
+            isLastScene={idx === props.scenes.length - 1}
             title={props.title}
             povHeader={props.povHeader}
           />

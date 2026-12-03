@@ -4,6 +4,44 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { logger } from './logger.js';
 import { getEffectiveSecret } from './settingsStore.js';
+import { syncYouTubeChannelVideos } from './youtubeChannelHistoryService.js';
+
+export function getRequestOrigin(req: {
+  headers: Record<string, string | string[] | undefined>;
+  protocol?: string;
+  get?(name: string): string | undefined;
+}): string | undefined {
+  const xfHost = req.headers['x-forwarded-host'];
+  const rawHost =
+    (Array.isArray(xfHost) ? xfHost[0] : xfHost)?.split(',')[0]?.trim() ||
+    req.get?.('host') ||
+    (typeof req.headers.host === 'string' ? req.headers.host : undefined);
+  if (!rawHost) return undefined;
+
+  const xfProto = req.headers['x-forwarded-proto'];
+  let proto =
+    (Array.isArray(xfProto) ? xfProto[0] : xfProto)?.split(',')[0]?.trim() ||
+    req.protocol ||
+    'http';
+
+  if (!/^localhost(:|$)|^127\.0\.0\.1(:|$)/i.test(rawHost) && proto === 'http') {
+    proto = 'https';
+  }
+  return `${proto}://${rawHost}`;
+}
+
+export function resolveYouTubeRedirectUri(rawRedirect: string, requestOrigin?: string): string {
+  const isLocalDefault = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/auth\/youtube\/callback$/i.test(
+    rawRedirect.trim()
+  );
+  const isPublicOrigin = Boolean(
+    requestOrigin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestOrigin)
+  );
+  if (isLocalDefault && isPublicOrigin) {
+    return `${requestOrigin}/auth/youtube/callback`;
+  }
+  return rawRedirect;
+}
 
 let googleApisPromise: Promise<typeof import('googleapis')['google']> | null = null;
 
@@ -32,7 +70,7 @@ interface OAuthTokenRow {
   updated_at: string;
 }
 
-const pendingStates = new Map<string, number>();
+const pendingStates = new Map<string, { expiresAt: number; redirectUri: string }>();
 let cachedValidation: { checkedAt: number; status: YouTubeAuthStatus } | null = null;
 const CACHE_TTL_MS = 60_000;
 
@@ -40,10 +78,11 @@ export function invalidateYouTubeStatusCache(): void {
   cachedValidation = null;
 }
 
-export function getYouTubeOAuthConfig() {
+export function getYouTubeOAuthConfig(requestOrigin?: string) {
   const clientId = getEffectiveSecret('youtube_client_id', config.youtubeClientId);
   const clientSecret = getEffectiveSecret('youtube_client_secret', config.youtubeClientSecret);
-  const redirectUri = getEffectiveSecret('youtube_redirect_uri', config.youtubeRedirectUri);
+  const rawRedirect = getEffectiveSecret('youtube_redirect_uri', config.youtubeRedirectUri);
+  const redirectUri = resolveYouTubeRedirectUri(rawRedirect, requestOrigin);
   return {
     clientId,
     clientSecret,
@@ -52,29 +91,32 @@ export function getYouTubeOAuthConfig() {
   };
 }
 
-export async function createOAuth2Client() {
-  const { clientId, clientSecret, redirectUri, configured } = getYouTubeOAuthConfig();
+export async function createOAuth2Client(overrideRedirectUri?: string, requestOrigin?: string) {
+  const { clientId, clientSecret, redirectUri, configured } = getYouTubeOAuthConfig(requestOrigin);
   if (!configured) {
     throw new Error('YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET must be configured.');
   }
   const google = await getGoogle();
-  return new google.auth.OAuth2(clientId, clientSecret, redirectUri);
+  return new google.auth.OAuth2(clientId, clientSecret, overrideRedirectUri || redirectUri);
 }
 
 function pruneExpiredStates(): void {
   const now = Date.now();
-  for (const [state, expiresAt] of pendingStates.entries()) {
-    if (expiresAt < now) {
+  for (const [state, entry] of pendingStates.entries()) {
+    if (entry.expiresAt < now) {
       pendingStates.delete(state);
     }
   }
 }
 
-export async function generateYouTubeAuthUrl(): Promise<{ url: string; state: string }> {
+export async function generateYouTubeAuthUrl(
+  requestOrigin?: string
+): Promise<{ url: string; state: string; redirectUri: string }> {
   pruneExpiredStates();
-  const oauth2Client = await createOAuth2Client();
+  const { redirectUri } = getYouTubeOAuthConfig(requestOrigin);
+  const oauth2Client = await createOAuth2Client(redirectUri, requestOrigin);
   const state = crypto.randomBytes(16).toString('hex');
-  pendingStates.set(state, Date.now() + 10 * 60_000);
+  pendingStates.set(state, { expiresAt: Date.now() + 10 * 60_000, redirectUri });
 
   const url = oauth2Client.generateAuthUrl({
     access_type: 'offline',
@@ -84,8 +126,8 @@ export async function generateYouTubeAuthUrl(): Promise<{ url: string; state: st
     state,
   });
 
-  logger.log('youtube_post', 'Generated Google Cloud YouTube OAuth2 consent URL.', 'info');
-  return { url, state };
+  logger.log('youtube_post', `Generated Google Cloud YouTube OAuth2 consent URL (redirect: ${redirectUri}).`, 'info');
+  return { url, state, redirectUri };
 }
 
 function saveTokensToDb(tokens: {
@@ -120,21 +162,28 @@ function saveTokensToDb(tokens: {
   invalidateYouTubeStatusCache();
 }
 
-export async function handleYouTubeOAuthCallback(code: string, state?: string): Promise<{
+export async function handleYouTubeOAuthCallback(
+  code: string,
+  state?: string,
+  requestOrigin?: string
+): Promise<{
   channelTitle: string | null;
   accountEmail: string | null;
   expiryDate: number | null;
   scope: string | null;
 }> {
   pruneExpiredStates();
+  let stateRedirectUri: string | undefined;
   if (state) {
-    if (!pendingStates.has(state)) {
+    const saved = pendingStates.get(state);
+    if (!saved) {
       throw new Error('Invalid or expired OAuth2 state token. Please start login again.');
     }
+    stateRedirectUri = saved.redirectUri;
     pendingStates.delete(state);
   }
 
-  const oauth2Client = await createOAuth2Client();
+  const oauth2Client = await createOAuth2Client(stateRedirectUri, requestOrigin);
   const { tokens } = await oauth2Client.getToken(code);
   oauth2Client.setCredentials(tokens);
 
@@ -180,6 +229,8 @@ export async function handleYouTubeOAuthCallback(code: string, state?: string): 
     { refresh: true, channelTitle, accountEmail }
   );
 
+  void syncYouTubeChannelVideos(true).catch(() => {});
+
   return {
     channelTitle,
     accountEmail,
@@ -218,8 +269,11 @@ export async function getAuthenticatedYouTubeClient() {
   return { oauth2Client, tokenRow: row };
 }
 
-export async function getYouTubeAuthStatus(forceVerify = false): Promise<YouTubeAuthStatus> {
-  const { configured, redirectUri } = getYouTubeOAuthConfig();
+export async function getYouTubeAuthStatus(
+  forceVerify = false,
+  requestOrigin?: string
+): Promise<YouTubeAuthStatus> {
+  const { configured, redirectUri } = getYouTubeOAuthConfig(requestOrigin);
   const db = getDb();
   const row = db
     .prepare('SELECT * FROM oauth_tokens WHERE provider = ?')

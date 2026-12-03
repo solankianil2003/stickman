@@ -1,5 +1,5 @@
-import type Database from 'better-sqlite3';
 import type { PipelineNodeId, PipelineStageNumber } from '@stickman/shared';
+import type { StudioDatabase } from './index.js';
 
 export const PIPELINE_NODE_DEFINITIONS: Array<{
   node_id: PipelineNodeId;
@@ -63,9 +63,306 @@ export const PIPELINE_NODE_DEFINITIONS: Array<{
   },
 ];
 
-export function seedDatabase(db: Database.Database): void {
+const SAMPLE_DIRECTOR_SCRIPT = [
+  {
+    scene_id: 'sc_01',
+    background: 'reception_counter',
+    characters_present: ['Maya', 'Evelyn'],
+    active_speaker: 'Evelyn',
+    camera_shot: 'wide',
+    dialogue: 'Hi, excuse me—why did I get a $2,400 late notice? I already paid my rent.',
+    emotion: 'worried',
+    action: 'hold_receipt',
+    prop: 'check_receipt',
+    prop_label: '$2,400',
+    pacing_notes: 'Wide establishing shot at apartment leasing counter',
+    sfx: 'paper_rustle',
+  },
+  {
+    scene_id: 'sc_02',
+    background: 'reception_counter',
+    characters_present: ['Maya', 'Evelyn'],
+    active_speaker: 'Maya',
+    camera_shot: 'closeup_speaker',
+    dialogue: 'Let me take a look. When did you drop off the payment?',
+    emotion: 'neutral',
+    action: 'typing',
+    prop: 'none',
+    pacing_notes: 'Tight cut onto agent typing behind counter',
+    sfx: 'keyboard_typing',
+  },
+  {
+    scene_id: 'sc_03',
+    background: 'reception_counter',
+    characters_present: ['Maya', 'Evelyn'],
+    active_speaker: 'Evelyn',
+    camera_shot: 'closeup_speaker',
+    dialogue: 'Three days ago. I came right in and paid with a check.',
+    emotion: 'annoyed',
+    action: 'idle',
+    prop: 'none',
+    pacing_notes: 'Reverse closeup on resident',
+    sfx: 'none',
+  },
+  {
+    scene_id: 'sc_04',
+    background: 'reception_counter',
+    characters_present: ['Maya', 'Evelyn'],
+    active_speaker: 'Maya',
+    camera_shot: 'closeup_speaker',
+    dialogue: "Yeah, I'm not showing any payment on your account.",
+    emotion: 'skeptical',
+    action: 'idle',
+    prop: 'none',
+    pacing_notes: 'Skeptical half-squint expression on agent',
+    sfx: 'none',
+  },
+  {
+    scene_id: 'sc_05',
+    background: 'reception_counter',
+    characters_present: ['Maya', 'Evelyn'],
+    active_speaker: 'Evelyn',
+    camera_shot: 'closeup_speaker',
+    dialogue: 'Well, someone here took it. Did they give me a receipt? Yes.',
+    emotion: 'skeptical',
+    action: 'hand_on_chin',
+    prop: 'none',
+    pacing_notes: 'Thoughtful pause before showing proof',
+    sfx: 'none',
+  },
+  {
+    scene_id: 'sc_06',
+    background: 'reception_counter',
+    characters_present: ['Maya', 'Evelyn'],
+    active_speaker: 'Evelyn',
+    camera_shot: 'closeup_speaker',
+    dialogue: '',
+    emotion: 'annoyed',
+    action: 'hold_receipt',
+    prop: 'check_receipt',
+    pacing_notes: 'Silent 1.1s receipt hold with paper rustle',
+    sfx: 'paper_rustle',
+    is_reaction_beat: true,
+    duration_ms: 1100,
+  },
+  {
+    scene_id: 'sc_07',
+    background: 'reception_counter',
+    characters_present: ['Maya', 'Evelyn'],
+    active_speaker: 'Maya',
+    camera_shot: 'closeup_speaker',
+    dialogue: "That's definitely our receipt. Give me one second—I need my manager.",
+    emotion: 'shocked',
+    action: 'hold_receipt',
+    prop: 'check_receipt',
+    pacing_notes: 'Agent shocked checking receipt',
+    sfx: 'paper_rustle',
+  },
+  {
+    scene_id: 'sc_08',
+    background: 'office_conference',
+    characters_present: ['Claire', 'Maya'],
+    active_speaker: 'Maya',
+    camera_shot: 'wide',
+    dialogue: 'Claire, a resident has a signed receipt, but her check never hit our deposit.',
+    emotion: 'worried',
+    action: 'hold_receipt',
+    prop: 'check_receipt',
+    pacing_notes: 'Cut to office conference room whiteboard',
+    sfx: 'whoosh',
+  },
+  {
+    scene_id: 'sc_09',
+    background: 'living_room_sofa',
+    characters_present: ['Claire'],
+    active_speaker: 'Claire',
+    camera_shot: 'medium',
+    dialogue: '',
+    emotion: 'neutral',
+    action: 'phone_ring',
+    prop: 'phone',
+    pacing_notes: 'Phone ringing on living room sofa',
+    sfx: 'phone_ring',
+    is_reaction_beat: true,
+    duration_ms: 1150,
+  },
+  {
+    scene_id: 'sc_10',
+    background: 'office_desk',
+    characters_present: ['Maya'],
+    active_speaker: 'Maya',
+    camera_shot: 'medium',
+    dialogue: "Pull the lobby security cameras right now. Someone in this office pocketed that check.",
+    emotion: 'angry',
+    action: 'talk_on_phone',
+    prop: 'phone',
+    pacing_notes: 'Cliffhanger escalation at executive desk',
+    sfx: 'vine_boom',
+  },
+];
+
+const SEEDED_CHARACTERS = [
+  {
+    id: 'char_maya',
+    name: 'Maya',
+    role: 'Leasing Agent / Protagonist',
+    voice_id: 'en-US-AvaMultilingualNeural',
+    hair_style: 'bob_cut',
+    hair_color: '#F2DE7E',
+    skin_tone: '#FAF5E6',
+    shirt_color: '#93C5FD',
+    pants_color: '#111827',
+    glasses: 0,
+    accessory: 'name_badge',
+    personality: 'Sharp, prepared, calm until she catches management lying',
+  },
+  {
+    id: 'char_evelyn',
+    name: 'Evelyn',
+    role: 'Resident / Witness',
+    voice_id: 'en-US-JennyNeural',
+    hair_style: 'bob_cut',
+    hair_color: '#CBD5E1',
+    skin_tone: '#FAF5E6',
+    shirt_color: '#A7F3D0',
+    pants_color: '#111827',
+    glasses: 1,
+    accessory: 'none',
+    personality: 'Observant resident who always keeps printed receipts',
+  },
+  {
+    id: 'char_claire',
+    name: 'Claire',
+    role: 'Regional Manager',
+    voice_id: 'en-US-AriaNeural',
+    hair_style: 'wavy_long',
+    hair_color: '#6B3E26',
+    skin_tone: '#FAF5E6',
+    shirt_color: '#F4A6C1',
+    pants_color: '#111827',
+    glasses: 0,
+    accessory: 'none',
+    personality: 'Direct manager who checks audit logs and cameras immediately',
+  },
+  {
+    id: 'char_greg',
+    name: 'Greg',
+    role: 'Property Manager / Suspect',
+    voice_id: 'en-US-AndrewMultilingualNeural',
+    hair_style: 'slick_part',
+    hair_color: '#475569',
+    skin_tone: '#FAF5E6',
+    shirt_color: '#93C5FD',
+    pants_color: '#111827',
+    glasses: 1,
+    accessory: 'name_badge',
+    personality: 'Condescending corporate manager who relies on fine print',
+  },
+  {
+    id: 'char_devon',
+    name: 'Devon',
+    role: 'Maintenance Tech / Witness',
+    voice_id: 'en-US-BrianMultilingualNeural',
+    hair_style: 'curly_fade',
+    hair_color: '#27272A',
+    skin_tone: '#E6B89C',
+    shirt_color: '#34D399',
+    pants_color: '#111827',
+    glasses: 0,
+    accessory: 'cap',
+    personality: 'Observant insider who hates management shortcuts',
+  },
+];
+
+function upgradeUntouchedSeedEpisode(db: StudioDatabase): void {
+  const ep = db
+    .prepare(
+      `SELECT id, status, video_path, revision_count, script_json FROM episodes WHERE id = 'ep_landlord_p1'`
+    )
+    .get() as
+    | {
+        id: string;
+        status: string;
+        video_path: string | null;
+        revision_count: number;
+        script_json: string | null;
+      }
+    | undefined;
+
+  if (!ep || ep.status !== 'draft' || ep.video_path || ep.revision_count > 0 || !ep.script_json) {
+    return;
+  }
+
+  let parsedScenes: unknown[] = [];
+  try {
+    parsedScenes = JSON.parse(ep.script_json) as unknown[];
+  } catch {
+    return;
+  }
+
+  if (!Array.isArray(parsedScenes) || parsedScenes.length > 4) {
+    return;
+  }
+
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE episodes
+      SET title = ?,
+          hook = ?,
+          pov_header = ?,
+          cliffhanger = ?,
+          script_json = ?,
+          updated_at = datetime('now')
+      WHERE id = 'ep_landlord_p1'
+    `).run(
+      'Part 1: The Missing Rent Check',
+      'Why did I get a $2,400 late notice when I already paid my rent?!',
+      'POV: your apartment office lost your rent check',
+      'Maya pulled the deposit records—until she realized only one employee had worked that desk all morning...',
+      JSON.stringify(SAMPLE_DIRECTOR_SCRIPT)
+    );
+
+    const upsertChar = db.prepare(`
+      INSERT INTO characters (
+        id, series_id, name, role, voice_id, hair_style, hair_color,
+        skin_tone, shirt_color, pants_color, glasses, accessory, personality
+      ) VALUES (?, 'series_landlord_deposit', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        role = excluded.role,
+        voice_id = excluded.voice_id,
+        hair_style = excluded.hair_style,
+        hair_color = excluded.hair_color,
+        skin_tone = excluded.skin_tone,
+        shirt_color = excluded.shirt_color,
+        pants_color = excluded.pants_color,
+        glasses = excluded.glasses,
+        accessory = excluded.accessory,
+        personality = excluded.personality
+    `);
+
+    for (const c of SEEDED_CHARACTERS) {
+      upsertChar.run(
+        c.id,
+        c.name,
+        c.role,
+        c.voice_id,
+        c.hair_style,
+        c.hair_color,
+        c.skin_tone,
+        c.shirt_color,
+        c.pants_color,
+        c.glasses,
+        c.accessory,
+        c.personality
+      );
+    }
+  })();
+}
+
+export function seedDatabase(db: StudioDatabase): void {
   const existingSeries = db.prepare('SELECT COUNT(*) as count FROM series').get() as { count: number };
   if (existingSeries.count > 0) {
+    upgradeUntouchedSeedEpisode(db);
     return;
   }
 
@@ -84,48 +381,6 @@ export function seedDatabase(db: Database.Database): void {
       'USA 18-44 Shorts'
     );
 
-    const sampleDirectorScript = [
-      {
-        scene_id: 'sc_01',
-        background: 'reception_counter',
-        characters_present: ['Maya', 'Greg'],
-        active_speaker: 'Maya',
-        camera_shot: 'closeup_speaker',
-        dialogue: "Wait—you charged me $2,400 for 'destroyed blinds' in an apartment I never even hung curtains in?",
-        emotion: 'shocked',
-        action: 'hold_receipt',
-        prop: 'check_receipt',
-        pacing_notes: '0.2s hard cut in on first word; rapid punchy hook under 3 seconds',
-        sfx: 'vine_boom',
-      },
-      {
-        scene_id: 'sc_02',
-        background: 'reception_counter',
-        characters_present: ['Maya', 'Greg'],
-        active_speaker: 'Greg',
-        camera_shot: 'medium',
-        dialogue: 'Policy is policy, Maya. Maintenance signed the ledger. You can pay by Friday or collections handles it.',
-        emotion: 'smug',
-        action: 'idle',
-        prop: 'folder',
-        pacing_notes: 'Hold 0.3s beat after smug smirk',
-        sfx: 'pop',
-      },
-      {
-        scene_id: 'sc_03',
-        background: 'reception_counter',
-        characters_present: ['Maya', 'Greg'],
-        active_speaker: 'Maya',
-        camera_shot: 'phone_split_cut',
-        dialogue: "Funny you mention Maintenance—because your own tech emailed me the move-in checklist signed before I got the keys.",
-        emotion: 'annoyed',
-        action: 'talk_on_phone',
-        prop: 'phone',
-        pacing_notes: 'Split cut zoom onto phone evidence; keep cadence tight',
-        sfx: 'whoosh',
-      },
-    ];
-
     db.prepare(`
       INSERT INTO episodes (
         id, series_id, part_number, title, hook, pov_header, cliffhanger,
@@ -134,14 +389,13 @@ export function seedDatabase(db: Database.Database): void {
     `).run(
       episodeId,
       seriesId,
-      'Part 1: The $2,400 Fake Repair Invoice',
-      "My landlord tried to bill me $2,400 for damage that existed before I even moved in...",
-      'POV: Your landlord thinks you threw away your move-in photos',
-      'Greg froze when Maya turned the tablet around—until he noticed who actually signed the form...',
-      JSON.stringify(sampleDirectorScript)
+      'Part 1: The Missing Rent Check',
+      'Why did I get a $2,400 late notice when I already paid my rent?!',
+      'POV: your apartment office lost your rent check',
+      'Maya pulled the deposit records—until she realized only one employee had worked that desk all morning...',
+      JSON.stringify(SAMPLE_DIRECTOR_SCRIPT)
     );
 
-    // Seed 4 distinct US stick-figure characters for Phase 3 consistency
     const insertChar = db.prepare(`
       INSERT INTO characters (
         id, series_id, name, role, voice_id, hair_style, hair_color,
@@ -149,66 +403,23 @@ export function seedDatabase(db: Database.Database): void {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    insertChar.run(
-      'char_maya',
-      seriesId,
-      'Maya',
-      'Protagonist Tenant',
-      'en-US-JennyNeural',
-      'bob_cut',
-      '#F3E38B',
-      '#FAF6E8',
-      '#60A5FA',
-      '#1E293B',
-      0,
-      'name_badge',
-      'Sharp, prepared, calm until pushed too far'
-    );
-    insertChar.run(
-      'char_greg',
-      seriesId,
-      'Greg',
-      'Smug Property Manager',
-      'en-US-GuyNeural',
-      'slick_part',
-      '#4B5563',
-      '#FAF6E8',
-      '#334155',
-      '#111827',
-      1,
-      'name_badge',
-      'Condescending corporate manager who relies on fine print'
-    );
-    insertChar.run(
-      'char_devon',
-      seriesId,
-      'Devon',
-      'Maintenance Tech / Witness',
-      'en-US-ChristopherNeural',
-      'curly_fade',
-      '#27272A',
-      '#E6B89C',
-      '#34D399',
-      '#1E293B',
-      0,
-      'cap',
-      'Observant insider who hates management shortcuts'
-    );
-    insertChar.run(
-      'char_claire',
-      seriesId,
-      'Claire',
-      'Legal Aid Friend / Narrator',
-      'en-US-AriaNeural',
-      'bob_cut',
-      '#6B3E26',
-      '#FAF6E8',
-      '#93C5FD',
-      '#1E293B',
-      0,
-      'coffee_cup',
-      'Quick-witted friend who knows state tenant law cold'
-    );
+    for (const c of SEEDED_CHARACTERS) {
+      insertChar.run(
+        c.id,
+        seriesId,
+        c.name,
+        c.role,
+        c.voice_id,
+        c.hair_style,
+        c.hair_color,
+        c.skin_tone,
+        c.shirt_color,
+        c.pants_color,
+        c.glasses,
+        c.accessory,
+        c.personality
+      );
+    }
 
     // Seed initial jobs for the 9 pipeline nodes on Part 1
     const insertJob = db.prepare(`

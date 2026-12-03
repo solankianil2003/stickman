@@ -9,13 +9,14 @@
     "remotion"
   ],
   "scripts": {
-    "dev": "concurrently -n SERVER,WEB -c cyan,magenta \"npm run dev --workspace=server\" \"npm run dev --workspace=web\"",
-    "dev:server": "npm run dev --workspace=server",
-    "dev:web": "npm run dev --workspace=web",
-    "build": "npm run build --workspace=packages/shared && npm run build --workspace=remotion && npm run build --workspace=server && npm run build --workspace=web",
-    "typecheck": "npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=remotion && npm run typecheck --workspace=server && npm run typecheck --workspace=web"
+    "dev": "npm run build --workspace=@stickman/shared && npm run build --workspace=@stickman/remotion && npm run build --workspace=@stickman/web && npm run dev --workspace=@stickman/server",
+    "dev:server": "npm run dev --workspace=@stickman/server",
+    "dev:web": "npm run dev --workspace=@stickman/web",
+    "start": "npm run start --workspace=@stickman/server",
+    "build": "npm run build --workspace=@stickman/shared && npm run build --workspace=@stickman/remotion && npm run build --workspace=@stickman/server && npm run build --workspace=@stickman/web",
+    "typecheck": "npm run typecheck --workspace=@stickman/shared && npm run typecheck --workspace=@stickman/remotion && npm run typecheck --workspace=@stickman/server && npm run typecheck --workspace=@stickman/web"
   },
-  "devDependencies": {
-    "concurrently": "^9.1.2"
+  "dependencies": {
+    "msedge-tts": "^2.1.1"
   }
 }
