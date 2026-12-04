@@ -212,11 +212,16 @@ class PipelineOrchestrator {
 
     const youtubeChannelVideos = getCachedYouTubeChannelVideos();
     const selectedSeriesUploadedMatch =
-      selectedSeries && !selectedEpisode?.youtube_video_id
+      selectedSeries &&
+      selectedEpisode &&
+      selectedEpisode.part_number === 1 &&
+      selectedEpisode.approval_status !== 'denied_retry' &&
+      !selectedEpisode.youtube_video_id
         ? findYouTubeStoryOverlap({
             title: selectedSeries.title,
             premise: selectedSeries.premise,
-            hook: selectedEpisode?.hook,
+            hook: selectedEpisode.hook,
+            excludeSeriesId: selectedSeries.id,
           }).reason
         : null;
 
@@ -909,11 +914,16 @@ class PipelineOrchestrator {
         | undefined;
       if (ep) {
         contextSeriesId = ep.series_id;
-        const ytOverlap = !ep.youtube_video_id
+        const shouldCheckYtDuplicate =
+          ep.part_number === 1 &&
+          ep.approval_status !== 'denied_retry' &&
+          !ep.youtube_video_id;
+        const ytOverlap = shouldCheckYtDuplicate
           ? findYouTubeStoryOverlap({
               title: ep.series_title,
               premise: ep.series_premise,
               hook: ep.hook,
+              excludeSeriesId: ep.series_id,
             })
           : { matched: false, reason: null };
 

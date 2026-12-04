@@ -19,6 +19,7 @@ interface PendingFeedback {
   episodeId: string;
   lessonId: string;
   createdAt: number;
+  autoStartTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface PendingMetadataEdit {
@@ -294,6 +295,9 @@ class TelegramApprovalBot {
             .then((m) => m.uploadEpisodeToYouTube(episodeId, 'publish_now'))
             .catch(() => {});
         } else if (op === 'deny') {
+          const prevFb = this.pendingFeedbackByChat.get(chatId);
+          if (prevFb?.autoStartTimer) clearTimeout(prevFb.autoStartTimer);
+
           const res = applyApprovalDecision({
             episodeId,
             action: 'deny_improve',
@@ -302,14 +306,32 @@ class TelegramApprovalBot {
           });
           this.pendingMetadataByChat.delete(chatId);
           if (res.lessonId) {
+            const autoStartTimer = setTimeout(() => {
+              const current = this.pendingFeedbackByChat.get(chatId);
+              if (current?.episodeId === episodeId) {
+                this.pendingFeedbackByChat.delete(chatId);
+                logger.log(
+                  'telegram_approval',
+                  `Auto-starting optimization re-render for Part ${res.partNumber} (no feedback note within 12s).`,
+                  'info',
+                  episodeId
+                );
+                void import('./orchestrator.js')
+                  .then((m) => m.orchestrator.runEpisodePipeline(episodeId))
+                  .catch(() => {});
+              }
+            }, 12_000);
+            autoStartTimer.unref?.();
+
             this.pendingFeedbackByChat.set(chatId, {
               episodeId,
               lessonId: res.lessonId,
               createdAt: Date.now(),
+              autoStartTimer,
             });
           }
           await ctx.answerCallbackQuery({
-            text: 'Marked for optimization pass (script preserved).',
+            text: 'Marked for optimization pass — starting in 12s (reply or tap Skip).',
           });
           if (messageId) {
             await ctx.api
@@ -324,13 +346,15 @@ class TelegramApprovalBot {
           }
           await ctx.api.sendMessage({
             chat_id: chatId,
-            text: `<b>Part ${res.partNumber}</b> marked <code>denied_retry</code> for a directing/performance optimization pass (script preserved).\n\nReply with optional improvement feedback to store in <b>Lessons</b>, or tap Skip:`,
+            text: `<b>Part ${res.partNumber}</b> marked <code>denied_retry</code> for an optimization pass (script preserved).\n\nReply within 12s with optional feedback for <b>Lessons</b>, or tap below to start immediately (otherwise auto-starts in 12s):`,
             parse_mode: 'HTML',
             reply_markup: new InlineKeyboardBuilder()
-              .text('Skip Feedback', `ap:skip:${episodeId}`)
+              .text('Start Now (Skip Feedback)', `ap:skip:${episodeId}`)
               .build(),
           });
         } else if (op === 'skip') {
+          const prevFb = this.pendingFeedbackByChat.get(chatId);
+          if (prevFb?.autoStartTimer) clearTimeout(prevFb.autoStartTimer);
           this.pendingFeedbackByChat.delete(chatId);
           await ctx.answerCallbackQuery({ text: 'Starting optimization re-render...' });
           if (messageId) {
@@ -418,6 +442,7 @@ class TelegramApprovalBot {
 
       const pendingFb = this.pendingFeedbackByChat.get(chatId);
       if (pendingFb) {
+        if (pendingFb.autoStartTimer) clearTimeout(pendingFb.autoStartTimer);
         this.pendingFeedbackByChat.delete(chatId);
         attachDenialFeedback(pendingFb.lessonId, pendingFb.episodeId, text, actor);
         await ctx.api

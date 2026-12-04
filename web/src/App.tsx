@@ -30,32 +30,42 @@ export function App() {
 
   const selectionRef = useRef<{ seriesId?: string; episodeId?: string }>({});
   selectionRef.current = { seriesId: selectedSeriesId, episodeId: selectedEpisodeId };
+  const refreshSeqRef = useRef(0);
 
   const refreshAll = useCallback(async (seriesId?: string, episodeId?: string) => {
+    const seq = ++refreshSeqRef.current;
     try {
       const [statusRes, stateRes] = await Promise.all([
         api.getStatus(),
         api.getPipelineState(seriesId, episodeId),
       ]);
+      if (seq !== refreshSeqRef.current) {
+        return;
+      }
       setBadges(statusRes.badges);
       setAiQuota(statusRes.aiQuota);
       setYoutubeAuth(statusRes.youtubeAuth);
       setPipeline(stateRes);
       if (stateRes.selectedSeries) {
         setSelectedSeriesId(stateRes.selectedSeries.id);
+        selectionRef.current.seriesId = stateRes.selectedSeries.id;
       }
       if (stateRes.selectedEpisode) {
         setSelectedEpisodeId(stateRes.selectedEpisode.id);
+        selectionRef.current.episodeId = stateRes.selectedEpisode.id;
       }
       setErrorBanner(null);
     } catch (err) {
-      setErrorBanner((err as Error).message);
+      if (seq === refreshSeqRef.current) {
+        setErrorBanner((err as Error).message);
+      }
     }
   }, []);
 
   useEffect(() => {
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let evtSource: EventSource | null = null;
 
     const connectStream = () => {
@@ -68,6 +78,8 @@ export function App() {
           setLogs((prev) => [...prev.slice(-249), entry]);
           if (
             entry.meta_json?.refresh === true ||
+            entry.level === 'success' ||
+            entry.level === 'error' ||
             entry.node_id === 'telegram_approval' ||
             entry.node_id === 'youtube_post'
           ) {
@@ -77,25 +89,39 @@ export function App() {
           // ignore malformed chunk
         }
       });
+      es.onerror = () => {
+        if (!active) return;
+        es.close();
+        if (evtSource === es) evtSource = null;
+        if (!reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connectStream();
+          }, 2000);
+        }
+      };
     };
 
     const bootstrap = async () => {
+      const seq = ++refreshSeqRef.current;
       try {
         const [statusRes, stateRes, logsRes] = await Promise.all([
           api.getStatus(),
           api.getPipelineState(selectionRef.current.seriesId, selectionRef.current.episodeId),
           api.getLogs(150),
         ]);
-        if (!active) return;
+        if (!active || seq !== refreshSeqRef.current) return;
         setBadges(statusRes.badges);
         setAiQuota(statusRes.aiQuota);
         setYoutubeAuth(statusRes.youtubeAuth);
         setPipeline(stateRes);
         if (stateRes.selectedSeries) {
           setSelectedSeriesId(stateRes.selectedSeries.id);
+          selectionRef.current.seriesId = stateRes.selectedSeries.id;
         }
         if (stateRes.selectedEpisode) {
           setSelectedEpisodeId(stateRes.selectedEpisode.id);
+          selectionRef.current.episodeId = stateRes.selectedEpisode.id;
         }
         setLogs(logsRes.logs);
         setErrorBanner(null);
@@ -123,20 +149,35 @@ export function App() {
     return () => {
       active = false;
       if (retryTimer) clearTimeout(retryTimer);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       evtSource?.close();
+      evtSource = null;
       window.removeEventListener('message', handleOAuthMessage);
     };
   }, [refreshAll]);
 
+  // Keep live pipeline status in sync automatically (no manual browser refresh required)
+  useEffect(() => {
+    const intervalMs = pipeline?.isRunning || busyAction ? 2500 : 7500;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshAll(selectionRef.current.seriesId, selectionRef.current.episodeId);
+      }
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [pipeline?.isRunning, busyAction, refreshAll]);
+
   const handleSelectSeries = (seriesId: string) => {
     setSelectedSeriesId(seriesId);
     setSelectedEpisodeId(undefined);
+    selectionRef.current = { seriesId, episodeId: undefined };
     void refreshAll(seriesId, undefined);
   };
 
   const handleSelectEpisode = (episodeId: string) => {
     setSelectedEpisodeId(episodeId);
-    void refreshAll(selectedSeriesId, episodeId);
+    selectionRef.current.episodeId = episodeId;
+    void refreshAll(selectionRef.current.seriesId, episodeId);
   };
 
   const handleYouTubeLogin = () => {
@@ -160,7 +201,7 @@ export function App() {
     setErrorBanner(null);
     try {
       await fn();
-      await refreshAll(selectedSeriesId, selectedEpisodeId);
+      await refreshAll(selectionRef.current.seriesId, selectionRef.current.episodeId);
     } catch (err) {
       setErrorBanner((err as Error).message);
     } finally {
@@ -294,7 +335,7 @@ export function App() {
             selectionRef.current.episodeId = created.episode.id;
             await refreshAll(created.series.id, created.episode.id);
           }}
-          onRefresh={() => refreshAll(selectedSeriesId, selectedEpisodeId)}
+          onRefresh={() => refreshAll(selectionRef.current.seriesId, selectionRef.current.episodeId)}
           onYouTubeLogin={handleYouTubeLogin}
           onError={(msg) => setErrorBanner(msg)}
           onClose={() => setSelectedNodeId(null)}
@@ -307,7 +348,7 @@ export function App() {
         open={settingsOpen}
         initialTab={settingsTab}
         onClose={() => setSettingsOpen(false)}
-        onSaved={() => void refreshAll(selectedSeriesId, selectedEpisodeId)}
+        onSaved={() => void refreshAll(selectionRef.current.seriesId, selectionRef.current.episodeId)}
         onYouTubeLogin={handleYouTubeLogin}
       />
     </div>

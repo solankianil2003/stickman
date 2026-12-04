@@ -36,13 +36,28 @@ const ELEVENLABS_VOICE_MAP: Record<string, string> = {
 };
 
 function findPythonExecutable(): string {
-  const candidates = ['/usr/bin/python3', 'python3', 'python'];
+  const candidates = [
+    'C:\\Python312\\python.exe',
+    'C:\\Python311\\python.exe',
+    'C:\\Python313\\python.exe',
+    '/usr/bin/python3',
+    'python',
+    'python3',
+  ];
   for (const c of candidates) {
     if (c === 'python3' || c === 'python' || fs.existsSync(c)) {
       return c;
     }
   }
-  return 'python3';
+  return 'python';
+}
+
+function getFallbackEdgeVoice(voiceId: string): string {
+  const lower = voiceId.toLowerCase();
+  if (/guy|christopher|andrew|brian|steffan|eric|roger|davis/.test(lower)) {
+    return 'en-US-GuyNeural';
+  }
+  return 'en-US-JennyNeural';
 }
 
 function inferWordMouth(word: string): MouthShape {
@@ -735,60 +750,45 @@ export async function runTtsAndLipSync(episodeId: string): Promise<{
       }
 
       if (!synthesized) {
-        try {
-          rawWords = await synthesizeWithNodeEdgeTts(scene.dialogue, voiceId, rawMp3);
-          synthesized = true;
-        } catch (nodeErr) {
-          try {
-            await execFileAsync(pythonExe, [pyScriptPath, txtFile, voiceId, rawMp3, metaJson], {
-              timeout: 25_000,
-            });
-            const parsed = JSON.parse(fs.readFileSync(metaJson, 'utf-8')) as {
-              words: Array<{ word: string; startMs: number; endMs: number }>;
-            };
-            rawWords = parsed.words;
-            synthesized = true;
-          } catch {
-            logger.log(
-              'tts_lipsync',
-              `Neural TTS unavailable (${(nodeErr as Error).message.split('\n')[0]}); using silent timed fallback for ${scene.scene_id}.`,
-              'warn',
-              episodeId
-            );
+        const candidateVoices = Array.from(new Set([voiceId, getFallbackEdgeVoice(voiceId)]));
+        let lastErr: unknown = null;
+
+        for (const v of candidateVoices) {
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              rawWords = await synthesizeWithNodeEdgeTts(scene.dialogue, v, rawMp3);
+              synthesized = true;
+              break;
+            } catch (nodeErr) {
+              lastErr = nodeErr;
+              await new Promise((r) => setTimeout(r, 450));
+            }
+          }
+          if (synthesized) break;
+
+          if (fs.existsSync(pyScriptPath)) {
+            try {
+              await execFileAsync(pythonExe, [pyScriptPath, txtFile, v, rawMp3, metaJson], {
+                timeout: 25_000,
+              });
+              const parsed = JSON.parse(fs.readFileSync(metaJson, 'utf-8')) as {
+                words: Array<{ word: string; startMs: number; endMs: number }>;
+              };
+              if (fs.existsSync(rawMp3) && fs.statSync(rawMp3).size > 256) {
+                rawWords = parsed.words;
+                synthesized = true;
+                break;
+              }
+            } catch (pyErr) {
+              lastErr = pyErr;
+            }
           }
         }
-      }
 
-      if (!synthesized) {
-        const wordsList = scene.dialogue.trim().split(/\s+/).filter(Boolean);
-        const totalDurationSec = Math.max(1.4, Math.min(7, wordsList.length / 2.8));
-        const wordStepMs = Math.round((totalDurationSec * 1000) / Math.max(1, wordsList.length));
-        rawWords = wordsList.map((w, idx) => ({
-          word: w,
-          startMs: idx * wordStepMs,
-          endMs: Math.max(idx * wordStepMs + 60, (idx + 1) * wordStepMs - 20),
-        }));
-
-        await execFileAsync(
-          'ffmpeg',
-          [
-            '-y',
-            '-f',
-            'lavfi',
-            '-i',
-            `anullsrc=r=44100:cl=stereo:d=${totalDurationSec.toFixed(2)}`,
-            '-ar',
-            '44100',
-            '-ac',
-            '2',
-            '-c:a',
-            'libmp3lame',
-            '-b:a',
-            '128k',
-            rawMp3,
-          ],
-          { timeout: 15_000 }
-        );
+        if (!synthesized) {
+          const errMsg = lastErr instanceof Error ? lastErr.message.split('\n')[0] : 'Unknown TTS error';
+          throw new Error(`Neural TTS failed for ${scene.scene_id} (${voiceId}): ${errMsg}`);
+        }
       }
 
       fs.writeFileSync(

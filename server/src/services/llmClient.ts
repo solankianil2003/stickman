@@ -33,9 +33,18 @@ class LlmProviderHttpError extends Error {
 interface ProviderCallResult {
   data: unknown;
   tokensUsed: number;
+  usedModel?: string;
   headerRemaining?: number;
   headerLimit?: number;
 }
+
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+];
+
+const GROQ_FALLBACK_MODELS = ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'];
 
 function parseRetryAfter(headers: Headers): number | undefined {
   const raw = headers.get('retry-after');
@@ -94,69 +103,85 @@ async function callGeminiJson(
   apiKey: string,
   model: string
 ): Promise<ProviderCallResult> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const candidateModels = Array.from(new Set([model, ...GEMINI_FALLBACK_MODELS]));
+  let lastStatus = 0;
+  let lastBody = 'No response';
+  let lastRetryAfter: number | undefined;
 
-  const payload = JSON.stringify({
-    systemInstruction: {
-      parts: [{ text: params.systemPrompt }],
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: params.userPrompt }],
+  for (const candidateModel of candidateModels) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      candidateModel
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const payload = JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: params.systemPrompt }],
       },
-    ],
-    generationConfig: {
-      temperature: params.temperature ?? 0.7,
-      responseMimeType: 'application/json',
-    },
-  });
-
-  let res: Response | null = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload,
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: params.userPrompt }],
+        },
+      ],
+      generationConfig: {
+        temperature: params.temperature ?? 0.7,
+        responseMimeType: 'application/json',
+      },
     });
-    if (res.ok || res.status !== 503) {
+
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+      });
+      if (res.ok || res.status !== 503) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    }
+
+    if (res && res.ok) {
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: {
+          totalTokenCount?: number;
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+        };
+      };
+      const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        throw new Error('Gemini returned empty response text.');
+      }
+
+      const tokensUsed =
+        json.usageMetadata?.totalTokenCount ??
+        (json.usageMetadata?.promptTokenCount || 0) + (json.usageMetadata?.candidatesTokenCount || 0);
+
+      return {
+        data: extractJsonObject(text),
+        tokensUsed,
+        usedModel: candidateModel,
+      };
+    }
+
+    lastStatus = res?.status ?? 0;
+    lastBody = res ? await res.text() : 'No response';
+    lastRetryAfter = res ? parseRetryAfter(res.headers) : undefined;
+
+    // Only retry another Gemini model on 404 (deprecated/unavailable model) or 503 (model overload)
+    if (lastStatus !== 404 && lastStatus !== 503) {
       break;
     }
-    await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
   }
 
-  if (!res || !res.ok) {
-    const body = res ? await res.text() : 'No response';
-    throw new LlmProviderHttpError(
-      `Gemini API ${res?.status ?? 0}: ${body.slice(0, 240)}`,
-      res?.status ?? 0,
-      res ? parseRetryAfter(res.headers) : undefined
-    );
-  }
-
-  const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    usageMetadata?: {
-      totalTokenCount?: number;
-      promptTokenCount?: number;
-      candidatesTokenCount?: number;
-    };
-  };
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) {
-    throw new Error('Gemini returned empty response text.');
-  }
-
-  const tokensUsed =
-    json.usageMetadata?.totalTokenCount ??
-    (json.usageMetadata?.promptTokenCount || 0) + (json.usageMetadata?.candidatesTokenCount || 0);
-
-  return {
-    data: extractJsonObject(text),
-    tokensUsed,
-  };
+  throw new LlmProviderHttpError(
+    `Gemini API ${lastStatus}: ${lastBody.slice(0, 240)}`,
+    lastStatus,
+    lastRetryAfter
+  );
 }
 
 const OPENAI_COMPAT_ENDPOINTS: Record<Exclude<LlmProvider, 'gemini'>, string> = {
@@ -181,61 +206,77 @@ async function callOpenAiCompatJson(
     headers['X-Title'] = 'Stickman Story Studio';
   }
 
-  const bodyObj: Record<string, unknown> = {
-    model,
-    temperature: params.temperature ?? 0.7,
-    messages: [
-      { role: 'system', content: params.systemPrompt },
-      { role: 'user', content: params.userPrompt },
-    ],
-  };
-  if (includeJsonFormat) {
-    bodyObj.response_format = { type: 'json_object' };
-  }
+  const candidateModels =
+    provider === 'groq' ? Array.from(new Set([model, ...GROQ_FALLBACK_MODELS])) : [model];
 
-  const res = await fetch(OPENAI_COMPAT_ENDPOINTS[provider], {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(bodyObj),
-  });
+  let lastStatus = 0;
+  let lastBody = 'No response';
+  let lastRetryAfter: number | undefined;
 
-  if (!res.ok) {
-    const body = await res.text();
-    // Some OpenRouter :free models reject response_format: json_object — retry cleanly without it
+  for (const candidateModel of candidateModels) {
+    const bodyObj: Record<string, unknown> = {
+      model: candidateModel,
+      temperature: params.temperature ?? 0.7,
+      messages: [
+        { role: 'system', content: params.systemPrompt },
+        { role: 'user', content: params.userPrompt },
+      ],
+    };
+    if (includeJsonFormat) {
+      bodyObj.response_format = { type: 'json_object' };
+    }
+
+    const res = await fetch(OPENAI_COMPAT_ENDPOINTS[provider], {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj),
+    });
+
+    if (res.ok) {
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
+      };
+      const text = json.choices?.[0]?.message?.content;
+      if (!text) {
+        throw new Error(`${provider.toUpperCase()} returned empty response text.`);
+      }
+
+      const tokensUsed =
+        json.usage?.total_tokens ??
+        (json.usage?.prompt_tokens || 0) + (json.usage?.completion_tokens || 0);
+
+      return {
+        data: extractJsonObject(text),
+        tokensUsed,
+        usedModel: candidateModel,
+        headerRemaining: parseOptionalInt(res.headers.get('x-ratelimit-remaining-requests')),
+        headerLimit: parseOptionalInt(res.headers.get('x-ratelimit-limit-requests')),
+      };
+    }
+
+    lastStatus = res.status;
+    lastBody = await res.text();
+    lastRetryAfter = parseRetryAfter(res.headers);
+
     if (
       provider === 'openrouter' &&
       includeJsonFormat &&
-      res.status === 400 &&
-      /response_format|json_object/i.test(body)
+      lastStatus === 400 &&
+      /response_format|json_object/i.test(lastBody)
     ) {
-      return callOpenAiCompatJson(provider, params, apiKey, model, false);
+      return callOpenAiCompatJson(provider, params, apiKey, candidateModel, false);
     }
-    throw new LlmProviderHttpError(
-      `${provider.toUpperCase()} API ${res.status}: ${body.slice(0, 240)}`,
-      res.status,
-      parseRetryAfter(res.headers)
-    );
+    if (lastStatus !== 404) {
+      break;
+    }
   }
 
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-    usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
-  };
-  const text = json.choices?.[0]?.message?.content;
-  if (!text) {
-    throw new Error(`${provider.toUpperCase()} returned empty response text.`);
-  }
-
-  const tokensUsed =
-    json.usage?.total_tokens ??
-    (json.usage?.prompt_tokens || 0) + (json.usage?.completion_tokens || 0);
-
-  return {
-    data: extractJsonObject(text),
-    tokensUsed,
-    headerRemaining: parseOptionalInt(res.headers.get('x-ratelimit-remaining-requests')),
-    headerLimit: parseOptionalInt(res.headers.get('x-ratelimit-limit-requests')),
-  };
+  throw new LlmProviderHttpError(
+    `${provider.toUpperCase()} API ${lastStatus}: ${lastBody.slice(0, 240)}`,
+    lastStatus,
+    lastRetryAfter
+  );
 }
 
 async function invokeSingleKey(
@@ -290,7 +331,7 @@ export async function callJsonLlm<T = Record<string, unknown>>(params: JsonLlmPa
       return {
         data: result.data as T,
         provider: keyRow.provider,
-        model,
+        model: result.usedModel || model,
         keyLabel: keyRow.label,
       };
     } catch (err) {

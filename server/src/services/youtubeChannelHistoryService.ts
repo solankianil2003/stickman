@@ -119,19 +119,33 @@ export function findYouTubeStoryOverlap(candidate: {
   title: string;
   premise?: string;
   hook?: string;
+  excludeSeriesId?: string;
 }): StoryOverlapMatch {
   const db = getDb();
   const ytVideos = getCachedYouTubeChannelVideos();
 
-  // Also include local episodes already pushed to YouTube
+  const excludedVideoIds = new Set<string>();
+  if (candidate.excludeSeriesId) {
+    const ownRows = db
+      .prepare(
+        `SELECT youtube_video_id FROM episodes WHERE series_id = ? AND youtube_video_id IS NOT NULL`
+      )
+      .all(candidate.excludeSeriesId) as Array<{ youtube_video_id: string }>;
+    for (const r of ownRows) {
+      excludedVideoIds.add(r.youtube_video_id);
+    }
+  }
+
+  // Also include local episodes already pushed to YouTube (excluding the same series)
   const localUploaded = db
     .prepare(
       `SELECT e.youtube_video_id as video_id, e.title as ep_title, e.hook, s.title as series_title, s.premise
        FROM episodes e
        JOIN series s ON s.id = e.series_id
-       WHERE e.youtube_video_id IS NOT NULL`
+       WHERE e.youtube_video_id IS NOT NULL
+         AND (? IS NULL OR e.series_id != ?)`
     )
-    .all() as Array<{
+    .all(candidate.excludeSeriesId ?? null, candidate.excludeSeriesId ?? null) as Array<{
     video_id: string;
     ep_title: string;
     hook: string;
@@ -140,11 +154,13 @@ export function findYouTubeStoryOverlap(candidate: {
   }>;
 
   const pool: Array<{ video_id: string; title: string; fullText: string }> = [
-    ...ytVideos.map((v) => ({
-      video_id: v.video_id,
-      title: v.title,
-      fullText: `${v.title} ${v.description}`,
-    })),
+    ...ytVideos
+      .filter((v) => !excludedVideoIds.has(v.video_id))
+      .map((v) => ({
+        video_id: v.video_id,
+        title: v.title,
+        fullText: `${v.title} ${v.description}`,
+      })),
     ...localUploaded.map((u) => ({
       video_id: u.video_id,
       title: `${u.series_title} — ${u.ep_title}`,
@@ -231,23 +247,44 @@ export function deduplicateAlreadyUploadedSeries(): {
     // Do not auto-skip a series the operator already started auto-generating right now if premise is placeholder
     if (s.premise === 'AUTO_GENERATE_NEXT_US_DRAMA') continue;
 
-    // Check whether ANY part of this local series is still draft/un-published on this app
+    // Check whether ANY part of this local series has already been uploaded or is past Part 1 / revising
+    const uploadedSiblingCount = db
+      .prepare(
+        `SELECT COUNT(*) as cnt FROM episodes WHERE series_id = ? AND youtube_video_id IS NOT NULL`
+      )
+      .get(s.id) as { cnt: number };
+    if (uploadedSiblingCount.cnt > 0) continue;
+
     const latestEp = db
       .prepare(
-        `SELECT id, title, hook, status, youtube_video_id FROM episodes WHERE series_id = ? ORDER BY part_number DESC LIMIT 1`
+        `SELECT id, part_number, title, hook, status, approval_status, youtube_video_id FROM episodes WHERE series_id = ? ORDER BY part_number DESC LIMIT 1`
       )
       .get(s.id) as
-      | { id: string; title: string; hook: string; status: string; youtube_video_id: string | null }
+      | {
+          id: string;
+          part_number: number;
+          title: string;
+          hook: string;
+          status: string;
+          approval_status: string;
+          youtube_video_id: string | null;
+        }
       | undefined;
 
-    // If this series has a draft/planning episode that hasn't been uploaded from here yet,
-    // check if its story already exists live on the connected YouTube channel.
-    if (latestEp && latestEp.youtube_video_id) continue;
+    if (
+      latestEp &&
+      (latestEp.youtube_video_id ||
+        latestEp.part_number > 1 ||
+        latestEp.approval_status === 'denied_retry')
+    ) {
+      continue;
+    }
 
     const overlap = findYouTubeStoryOverlap({
       title: s.title,
       premise: s.premise,
       hook: latestEp?.hook,
+      excludeSeriesId: s.id,
     });
 
     if (overlap.matched) {

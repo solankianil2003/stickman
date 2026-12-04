@@ -1,11 +1,15 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   ReactFlow,
+  ReactFlowProvider,
   Background,
   Controls,
   MiniMap,
   BackgroundVariant,
   MarkerType,
+  useNodesState,
+  useEdgesState,
+  useReactFlow,
   type Edge,
   type Node,
 } from '@xyflow/react';
@@ -24,76 +28,99 @@ const nodeTypes = {
   pipelineNode: StageNode,
 };
 
-const NODE_POSITIONS: Record<PipelineNodeId, { x: number; y: number; parentId: string }> = {
-  research_idea: { x: 28, y: 68, parentId: 'stage_1' },
-  script_directing: { x: 28, y: 256, parentId: 'stage_1' },
+// Absolute canvas coordinates (no parentId/extent clamping so React Flow v12 never drops nodes on update)
+const STAGE_BOXES: Array<{
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  stageNumber: 1 | 2 | 3;
+  title: string;
+  accent: string;
+}> = [
+  {
+    id: 'stage_1',
+    x: 24,
+    y: 24,
+    width: 320,
+    height: 432,
+    stageNumber: 1,
+    title: 'Story & Script Engine',
+    accent: 'sky',
+  },
+  {
+    id: 'stage_2',
+    x: 404,
+    y: 24,
+    width: 952,
+    height: 432,
+    stageNumber: 2,
+    title: '2D Animation, SEO & Approval',
+    accent: 'violet',
+  },
+  {
+    id: 'stage_3',
+    x: 1416,
+    y: 24,
+    width: 320,
+    height: 432,
+    stageNumber: 3,
+    title: 'Publish & Learn',
+    accent: 'emerald',
+  },
+];
 
-  tts_lipsync: { x: 28, y: 68, parentId: 'stage_2' },
-  remotion_render: { x: 344, y: 68, parentId: 'stage_2' },
-  vision_check: { x: 660, y: 68, parentId: 'stage_2' },
-  title_description: { x: 186, y: 256, parentId: 'stage_2' },
-  telegram_approval: { x: 502, y: 256, parentId: 'stage_2' },
+const NODE_POSITIONS: Record<PipelineNodeId, { x: number; y: number }> = {
+  research_idea: { x: 52, y: 92 },
+  script_directing: { x: 52, y: 280 },
 
-  youtube_post: { x: 28, y: 68, parentId: 'stage_3' },
-  analytics_lessons: { x: 28, y: 256, parentId: 'stage_3' },
+  tts_lipsync: { x: 432, y: 92 },
+  remotion_render: { x: 748, y: 92 },
+  vision_check: { x: 1064, y: 92 },
+  title_description: { x: 590, y: 280 },
+  telegram_approval: { x: 906, y: 280 },
+
+  youtube_post: { x: 1444, y: 92 },
+  analytics_lessons: { x: 1444, y: 280 },
 };
 
-export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
+const PipelineCanvasInner: React.FC<PipelineCanvasProps> = ({
   nodesSnapshot,
   selectedNodeId,
   onSelectNode,
 }) => {
-  const flowNodes = useMemo<Array<StageGroupNodeType | PipelineStageNodeType>>(() => {
-    const groups: StageGroupNodeType[] = [
-      {
-        id: 'stage_1',
-        type: 'stageGroup',
-        position: { x: 24, y: 24 },
-        style: { width: 320, height: 432 },
-        draggable: false,
-        selectable: false,
-        data: {
-          stageNumber: 1,
-          title: 'Story & Script Engine',
-          accent: 'sky',
-        },
+  const { fitView } = useReactFlow();
+  const initialFitDoneRef = useRef(false);
+
+  const computedNodes = useMemo<Array<StageGroupNodeType | PipelineStageNodeType>>(() => {
+    const groups: StageGroupNodeType[] = STAGE_BOXES.map((box) => ({
+      id: box.id,
+      type: 'stageGroup',
+      position: { x: box.x, y: box.y },
+      width: box.width,
+      height: box.height,
+      style: { width: box.width, height: box.height, pointerEvents: 'none' },
+      draggable: false,
+      selectable: false,
+      focusable: false,
+      zIndex: -1,
+      data: {
+        stageNumber: box.stageNumber,
+        title: box.title,
+        accent: box.accent,
       },
-      {
-        id: 'stage_2',
-        type: 'stageGroup',
-        position: { x: 404, y: 24 },
-        style: { width: 952, height: 432 },
-        draggable: false,
-        selectable: false,
-        data: {
-          stageNumber: 2,
-          title: '2D Animation, SEO & Approval',
-          accent: 'violet',
-        },
-      },
-      {
-        id: 'stage_3',
-        type: 'stageGroup',
-        position: { x: 1416, y: 24 },
-        style: { width: 320, height: 432 },
-        draggable: false,
-        selectable: false,
-        data: {
-          stageNumber: 3,
-          title: 'Publish & Learn',
-          accent: 'emerald',
-        },
-      },
-    ];
+    }));
 
     const stageNodes: PipelineStageNodeType[] = nodesSnapshot.map((snap) => {
       const pos = NODE_POSITIONS[snap.node_id];
       return {
         id: snap.node_id,
         type: 'pipelineNode',
-        parentId: pos.parentId,
-        extent: 'parent',
         position: { x: pos.x, y: pos.y },
+        width: 264,
+        zIndex: 2,
+        draggable: false,
         data: {
           snapshot: snap,
           selected: selectedNodeId === snap.node_id,
@@ -104,7 +131,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     return [...groups, ...stageNodes];
   }, [nodesSnapshot, selectedNodeId]);
 
-  const edges = useMemo<Edge[]>(() => {
+  const computedEdges = useMemo<Edge[]>(() => {
     const activeIds = new Set(
       nodesSnapshot
         .filter((n) => n.status === 'running' || n.status === 'queued')
@@ -125,6 +152,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       label,
       type: 'smoothstep',
       animated: activeIds.has(source) || activeIds.has(target),
+      zIndex: 1,
       style: {
         stroke: color,
         strokeWidth: 2,
@@ -165,15 +193,34 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     ];
   }, [nodesSnapshot]);
 
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(computedNodes as Node[]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(computedEdges);
+
+  useEffect(() => {
+    setNodes(computedNodes as Node[]);
+    if (!initialFitDoneRef.current && nodesSnapshot.length > 0) {
+      initialFitDoneRef.current = true;
+      requestAnimationFrame(() => {
+        void fitView({ padding: 0.12, duration: 200 });
+      });
+    }
+  }, [computedNodes, nodesSnapshot.length, setNodes, fitView]);
+
+  useEffect(() => {
+    setEdges(computedEdges);
+  }, [computedEdges, setEdges]);
+
   return (
     <div className="relative h-full w-full bg-[#090d16]">
       <ReactFlow
-        nodes={flowNodes as Node[]}
+        nodes={nodes}
         edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.14 }}
-        minZoom={0.4}
+        fitViewOptions={{ padding: 0.12 }}
+        minZoom={0.35}
         maxZoom={1.6}
         onNodeClick={(_evt, node) => {
           if (node.type === 'pipelineNode') {
@@ -200,3 +247,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     </div>
   );
 };
+
+export const PipelineCanvas: React.FC<PipelineCanvasProps> = (props) => (
+  <ReactFlowProvider>
+    <PipelineCanvasInner {...props} />
+  </ReactFlowProvider>
+);
