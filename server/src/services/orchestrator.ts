@@ -30,7 +30,7 @@ import {
 } from './storyEngine.js';
 import { sendForApproval, telegramBot } from './telegramBot.js';
 import { runTtsAndLipSync } from './ttsService.js';
-import { runVisionCheck } from './visionQaService.js';
+import { repairRejectedEpisodeScenes, runVisionCheck } from './visionQaService.js';
 import { getStudioSettings } from './settingsStore.js';
 import {
   findYouTubeStoryOverlap,
@@ -683,8 +683,56 @@ class PipelineOrchestrator {
           );
           await runRemotionRender(episodeId);
         }
-        this.setNodeRunning(episodeId, 'vision_check', 'Extracting 6-frame contact sheet & running Vision QA...');
-        await runVisionCheck(episodeId);
+
+        const MAX_VISION_AUTO_REGEN = 2;
+        for (let attemptIdx = 0; attemptIdx <= MAX_VISION_AUTO_REGEN; attemptIdx++) {
+          this.setNodeRunning(
+            episodeId,
+            'vision_check',
+            attemptIdx === 0
+              ? 'Running 1fps frame-by-frame Video Analyzer QA...'
+              : `Re-analyzing 1fps frames after auto-fix (Attempt ${attemptIdx + 1}/${MAX_VISION_AUTO_REGEN + 1})...`
+          );
+          const qaResult = await runVisionCheck(episodeId);
+
+          if (qaResult.passed) {
+            break;
+          }
+
+          if (attemptIdx >= MAX_VISION_AUTO_REGEN) {
+            logger.log(
+              'vision_check',
+              `Video Analyzer flagged warnings after ${MAX_VISION_AUTO_REGEN} auto-fixes; continuing with latest render.`,
+              'warn',
+              episodeId,
+              null,
+              { refresh: true, issues: qaResult.issues }
+            );
+            break;
+          }
+
+          logger.log(
+            'vision_check',
+            `[REJECTED BY VIDEO ANALYZER] ${qaResult.issues[0] || 'Pose/position issue detected'} — auto-repairing & regenerating video (${attemptIdx + 1}/${MAX_VISION_AUTO_REGEN})...`,
+            'warn',
+            episodeId,
+            null,
+            { refresh: true, issues: qaResult.issues }
+          );
+
+          await repairRejectedEpisodeScenes(episodeId, qaResult);
+
+          db.prepare(
+            `UPDATE jobs SET status = 'queued', error_message = NULL WHERE episode_id = ? AND node_id IN ('remotion_render', 'vision_check')`
+          ).run(episodeId);
+
+          this.setNodeRunning(
+            episodeId,
+            'remotion_render',
+            `Re-rendering 1080x1920 MP4 after Video Analyzer rejection (Fix #${attemptIdx + 1})...`
+          );
+          await runRemotionRender(episodeId);
+        }
       } else if (nodeId === 'title_description') {
         this.setNodeRunning(episodeId, 'title_description', 'Generating viral US Shorts title & tags...');
         await runTitleAndDescription(episodeId);

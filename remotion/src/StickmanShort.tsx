@@ -72,14 +72,14 @@ function getCameraTransform(
     };
   }
 
-  // closeup_speaker / closeup_listener: frame cleanly around focus character's chest/head
+  // closeup_speaker / closeup_listener: frame tightly around focus character's head/chest above captions
   const targetScale =
-    background === 'office_desk' || background === 'living_room_sofa' ? 1.18 : 1.28;
+    background === 'office_desk' || background === 'living_room_sofa' ? 1.2 : 1.4;
   const finalScale = targetScale * cutPunch * slowSettle;
-  const rawShiftX = (540 - focusX) * 0.52;
-  const clampedShiftX = Math.max(-180, Math.min(180, rawShiftX));
-  const targetYShift = background === 'reception_counter' ? 115 : focusY < 1410 ? 75 : 55;
-  const gentleDrift = Math.sin(localFrame * 0.032) * 3.5;
+  const rawShiftX = (540 - focusX) * 0.56;
+  const clampedShiftX = Math.max(-190, Math.min(190, rawShiftX));
+  const targetYShift = background === 'reception_counter' ? 120 : focusY < 1410 ? 95 : 135;
+  const gentleDrift = Math.sin(localFrame * 0.032) * 3.0;
 
   return {
     scale: finalScale,
@@ -123,7 +123,7 @@ const SceneStage: React.FC<SceneViewProps> = ({
     if (isSoloFrame || total === 1) {
       if (isOffice) {
         return {
-          x: 550,
+          x: 535,
           y: 1445,
           facing: -1,
           behindDesk: true,
@@ -146,13 +146,13 @@ const SceneStage: React.FC<SceneViewProps> = ({
       if (isReception) {
         return idx === 0
           ? {
-              x: 340,
-              y: 1375,
+              x: 325,
+              y: 1352,
               facing: 1,
               behindDesk: true,
               seated: false,
               seatMode: 'chair',
-              scale: 1.22,
+              scale: 1.18,
             }
           : {
               x: 685,
@@ -168,7 +168,7 @@ const SceneStage: React.FC<SceneViewProps> = ({
         return idx === 0
           ? {
               x: 390,
-              y: 1435,
+              y: 1420,
               facing: 1,
               behindDesk: true,
               seated: false,
@@ -177,7 +177,7 @@ const SceneStage: React.FC<SceneViewProps> = ({
             }
           : {
               x: 690,
-              y: 1435,
+              y: 1420,
               facing: -1,
               behindDesk: true,
               seated: false,
@@ -220,12 +220,12 @@ const SceneStage: React.FC<SceneViewProps> = ({
     if (total === 2) {
       if (isReception) {
         return idx === 0
-          ? { x: 300, y: 1390, facing: 1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.14 }
+          ? { x: 325, y: 1352, facing: 1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.16 }
           : { x: 765, y: 1480, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.14 };
       }
       if (isOffice) {
         return idx === 0
-          ? { x: 550, y: 1445, facing: -1, behindDesk: true, seated: true, seatMode: 'chair', scale: 1.2 }
+          ? { x: 535, y: 1445, facing: -1, behindDesk: true, seated: true, seatMode: 'chair', scale: 1.2 }
           : { x: 865, y: 1495, facing: -1, behindDesk: false, seated: false, seatMode: 'chair', scale: 1.12 };
       }
       if (isLivingRoom) {
@@ -235,8 +235,8 @@ const SceneStage: React.FC<SceneViewProps> = ({
       }
       if (isTableSet) {
         return idx === 0
-          ? { x: 340, y: 1435, facing: 1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.15 }
-          : { x: 745, y: 1435, facing: -1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.15 };
+          ? { x: 340, y: 1420, facing: 1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.15 }
+          : { x: 745, y: 1420, facing: -1, behindDesk: true, seated: false, seatMode: 'chair', scale: 1.15 };
       }
       if (isConference) {
         return idx === 0
@@ -304,6 +304,7 @@ const SceneStage: React.FC<SceneViewProps> = ({
               isReactionBeat={scene.is_reaction_beat}
               seated={true}
               seatMode="chair"
+              behindDesk={true}
             />
           </svg>
           <div style={{ transform: 'translate(-280px, 0px)', width: 1080, height: 1920 }}>
@@ -435,6 +436,7 @@ const SceneStage: React.FC<SceneViewProps> = ({
             isReactionBeat={scene.is_reaction_beat}
             seated={slot.seated}
             seatMode={slot.seatMode}
+            behindDesk={slot.behindDesk}
           />
         );
       })}
@@ -469,6 +471,17 @@ const SceneStage: React.FC<SceneViewProps> = ({
         <ForegroundFurniture background={scene.background} />
         {renderCast(false)}
       </div>
+
+      {/* Subtle clean vignette */}
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          pointerEvents: 'none',
+          background:
+            'radial-gradient(ellipse at 50% 45%, rgba(15,23,42,0) 54%, rgba(15,23,42,0.12) 100%)',
+        }}
+      />
 
       {isBoom && boomDecay > 0 && (
         <div

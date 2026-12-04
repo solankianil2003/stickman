@@ -41,7 +41,7 @@ interface ProviderCallResult {
 const GEMINI_FALLBACK_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-2.5-flash',
 ];
 
 const GROQ_FALLBACK_MODELS = ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'];
@@ -406,7 +406,8 @@ export async function testApiKeyInPool(keyId: string): Promise<{
 
 export async function callGeminiVisionJson<T = Record<string, unknown>>(params: {
   prompt: string;
-  imagePath: string;
+  imagePath?: string;
+  imagePaths?: string[];
 }): Promise<{ data: T; model: string }> {
   const settings = getStudioSettings();
   const candidates = getCandidateKeysForProvider('gemini');
@@ -414,9 +415,29 @@ export async function callGeminiVisionJson<T = Record<string, unknown>>(params: 
     throw new Error('Active GEMINI_API_KEY is required for Gemini Vision QA check.');
   }
 
-  const bytes = fs.readFileSync(params.imagePath);
-  const ext = path.extname(params.imagePath).toLowerCase();
-  const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
+  const pathsToRead = (
+    params.imagePaths && params.imagePaths.length > 0
+      ? params.imagePaths
+      : params.imagePath
+        ? [params.imagePath]
+        : []
+  ).filter((p) => Boolean(p && fs.existsSync(p)));
+
+  if (pathsToRead.length === 0) {
+    throw new Error('No image files provided for Gemini Vision QA check.');
+  }
+
+  const imageParts = pathsToRead.map((imgPath) => {
+    const bytes = fs.readFileSync(imgPath);
+    const ext = path.extname(imgPath).toLowerCase();
+    const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
+    return {
+      inlineData: {
+        mimeType,
+        data: bytes.toString('base64'),
+      },
+    };
+  });
 
   const errors: string[] = [];
   for (const keyRow of candidates) {
@@ -428,20 +449,15 @@ export async function callGeminiVisionJson<T = Record<string, unknown>>(params: 
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'aistudio-build',
+        },
         body: JSON.stringify({
           contents: [
             {
               role: 'user',
-              parts: [
-                { text: params.prompt },
-                {
-                  inlineData: {
-                    mimeType,
-                    data: bytes.toString('base64'),
-                  },
-                },
-              ],
+              parts: [{ text: params.prompt }, ...imageParts],
             },
           ],
           generationConfig: {

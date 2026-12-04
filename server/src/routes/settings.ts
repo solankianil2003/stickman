@@ -5,6 +5,7 @@ import {
   addApiKeysToPool,
   deleteApiKeyFromPool,
   getAiQuotaOverview,
+  getInternalApiKeyById,
   listApiKeys,
   updateApiKeyInPool,
 } from '../services/apiKeyPoolService.js';
@@ -183,6 +184,34 @@ settingsRouter.post('/keys/:id/test', async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }
+});
+
+settingsRouter.post('/keys/export', (_req, res) => {
+  const summaries = listApiKeys();
+  const exported = summaries
+    .map((s) => {
+      const full = getInternalApiKeyById(s.id);
+      return full
+        ? { id: full.id, provider: full.provider, label: full.label, apiKey: full.api_key }
+        : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  res.json({ keys: exported });
+});
+
+settingsRouter.post('/keys/:id/reveal', (req, res) => {
+  const row = getInternalApiKeyById(req.params.id);
+  if (!row) {
+    res.status(404).json({ error: 'API key slot not found.' });
+    return;
+  }
+  res.json({
+    id: row.id,
+    provider: row.provider,
+    label: row.label,
+    apiKey: row.api_key,
+  });
 });
 
 settingsRouter.delete('/keys/:id', (req, res) => {

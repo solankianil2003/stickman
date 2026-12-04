@@ -15,6 +15,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   ArrowLeftRight,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import type {
   AiQuotaOverview,
@@ -112,10 +114,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [addingKeys, setAddingKeys] = useState(false);
   const [keyBanner, setKeyBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Inline swap/test state
+  // Inline swap/test/copy state
   const [swapKeyId, setSwapKeyId] = useState<string | null>(null);
   const [swapKeyInput, setSwapKeyInput] = useState('');
   const [busyKeyId, setBusyKeyId] = useState<string | null>(null);
+  const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
+  const [copiedAll, setCopiedAll] = useState(false);
+  const [revealedKeys, setRevealedKeys] = useState<Record<string, string>>({});
 
   const currentCallbackUrl =
     typeof window !== 'undefined'
@@ -156,6 +161,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setActiveTab(initialTab);
     setKeyBanner(null);
     setSwapKeyId(null);
+    setRevealedKeys({});
+    setCopiedKeyId(null);
+    setCopiedAll(false);
     void loadAll();
   }, [open, initialTab]);
 
@@ -257,6 +265,106 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onSaved();
     } finally {
       setBusyKeyId(null);
+    }
+  };
+
+  const copyTextSafely = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // fall through to textarea fallback
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopySingleKey = async (id: string) => {
+    setBusyKeyId(id);
+    setKeyBanner(null);
+    try {
+      let secret = revealedKeys[id];
+      if (!secret) {
+        const res = await api.revealApiKey(id);
+        secret = res.apiKey;
+        setRevealedKeys((prev) => ({ ...prev, [id]: secret }));
+      }
+      const copied = await copyTextSafely(secret);
+      if (copied) {
+        setCopiedKeyId(id);
+        setTimeout(() => setCopiedKeyId((cur) => (cur === id ? null : cur)), 2000);
+      } else {
+        setKeyBanner({
+          ok: true,
+          text: 'Key revealed below — press Ctrl+C to copy it manually.',
+        });
+      }
+    } catch (err) {
+      setKeyBanner({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusyKeyId(null);
+    }
+  };
+
+  const handleToggleRevealKey = async (id: string) => {
+    if (revealedKeys[id]) {
+      setRevealedKeys((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      return;
+    }
+    setBusyKeyId(id);
+    try {
+      const res = await api.revealApiKey(id);
+      setRevealedKeys((prev) => ({ ...prev, [id]: res.apiKey }));
+    } catch (err) {
+      setKeyBanner({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusyKeyId(null);
+    }
+  };
+
+  const handleCopyAllKeys = async () => {
+    setKeyBanner(null);
+    try {
+      const res = await api.exportApiKeys();
+      if (res.keys.length === 0) return;
+      const lines = res.keys.map((k) => `${k.provider.toUpperCase()} (${k.label}): ${k.apiKey}`);
+      const copied = await copyTextSafely(lines.join('\n'));
+      if (copied) {
+        setCopiedAll(true);
+        setKeyBanner({
+          ok: true,
+          text: `Copied ${res.keys.length} API key(s) to clipboard for your local setup!`,
+        });
+        setTimeout(() => setCopiedAll(false), 2200);
+      } else {
+        const map: Record<string, string> = {};
+        for (const k of res.keys) map[k.id] = k.apiKey;
+        setRevealedKeys(map);
+        setKeyBanner({
+          ok: true,
+          text: 'Clipboard blocked by browser — all keys revealed below for manual copy.',
+        });
+      }
+    } catch (err) {
+      setKeyBanner({ ok: false, text: (err as Error).message });
     }
   };
 
@@ -541,13 +649,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Active Pool Key Cards */}
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-slate-200">
                     Configured Keys & Live Quota Monitor
                   </h3>
-                  <span className="text-[11px] text-slate-400">
-                    1 full episode ≈ 3 AI calls &bull; Auto-resets daily at UTC midnight
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[11px] text-slate-400">
+                      1 full episode ≈ 3 AI calls &bull; Auto-resets daily
+                    </span>
+                    {aiKeys.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyAllKeys()}
+                        title="Copy all saved API keys for your local PC"
+                        className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                      >
+                        {copiedAll ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3 text-indigo-300" />
+                        )}
+                        <span>{copiedAll ? 'Copied All' : 'Copy All Keys'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {aiKeys.length === 0 ? (
@@ -601,6 +726,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => void handleCopySingleKey(k.id)}
+                                disabled={isBusy}
+                                title="Copy full API key to clipboard"
+                                className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                              >
+                                {copiedKeyId === k.id ? (
+                                  <Check className="h-3 w-3 text-emerald-400" />
+                                ) : (
+                                  <Copy className="h-3 w-3 text-indigo-300" />
+                                )}
+                                <span>{copiedKeyId === k.id ? 'Copied' : 'Copy'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleRevealKey(k.id)}
+                                disabled={isBusy}
+                                title={revealedKeys[k.id] ? 'Hide API key' : 'Show API key'}
+                                className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
+                              >
+                                {revealedKeys[k.id] ? (
+                                  <EyeOff className="h-3 w-3" />
+                                ) : (
+                                  <Eye className="h-3 w-3" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => {
                                   setSwapKeyId(isSwapping ? null : k.id);
                                   setSwapKeyInput('');
@@ -642,6 +794,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </button>
                             </div>
                           </div>
+
+                          {revealedKeys[k.id] && (
+                            <div className="flex items-center gap-2 rounded-lg border border-indigo-500/30 bg-slate-950/90 px-2.5 py-1.5">
+                              <input
+                                type="text"
+                                readOnly
+                                value={revealedKeys[k.id]}
+                                onFocus={(e) => e.target.select()}
+                                className="flex-1 bg-transparent font-mono text-[11px] text-indigo-200 focus:outline-none"
+                              />
+                              <span className="text-[10px] text-slate-400">Click to select</span>
+                            </div>
+                          )}
 
                           {/* Usage bar & exact numbers */}
                           <div className="space-y-1">

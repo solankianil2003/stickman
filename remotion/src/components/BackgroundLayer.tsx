@@ -384,8 +384,9 @@ export const ForegroundFurniture: React.FC<{ background: BackgroundId }> = ({ ba
         <polygon points="16,828 248,890 248,1084 16,1115" fill="#94A3B8" opacity={0.35} />
         <rect x={80} y={1098} width={90} height={46} fill="#334155" stroke="#1E293B" strokeWidth={4} />
 
-        {/* Desk keyboard */}
-        <polygon points="155,1132 375,1132 390,1145 140,1145" fill="#334155" stroke="#1E293B" strokeWidth={3.5} />
+        {/* Desk keyboard positioned cleanly under seated character's typing hands */}
+        <polygon points="210,1128 430,1128 446,1145 194,1145" fill="#334155" stroke="#1E293B" strokeWidth={3.5} />
+        <line x1={222} y1={1135} x2={422} y2={1135} stroke="#94A3B8" strokeWidth={2.2} strokeDasharray="8 5" />
 
         {/* Rich walnut executive desk front with recessed kneehole/shadow */}
         <rect x={0} y={1145} width={1080} height={38} fill="#B06C4D" stroke="#1E293B" strokeWidth={5} />

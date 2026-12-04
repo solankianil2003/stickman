@@ -185,6 +185,21 @@ export const api = {
       }
     ),
 
+  revealApiKey: (id: string) =>
+    jsonFetch<{ id: string; provider: LlmProvider; label: string; apiKey: string }>(
+      `/api/settings/keys/${encodeURIComponent(id)}/reveal`,
+      {
+        method: 'POST',
+      }
+    ),
+
+  exportApiKeys: () =>
+    jsonFetch<{
+      keys: Array<{ id: string; provider: LlmProvider; label: string; apiKey: string }>;
+    }>('/api/settings/keys/export', {
+      method: 'POST',
+    }),
+
   getYouTubeAuthStatus: (verify = false) =>
     jsonFetch<YouTubeAuthStatus>(`/auth/youtube/status${verify ? '?verify=1' : ''}`),
 

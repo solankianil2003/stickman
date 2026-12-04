@@ -378,20 +378,53 @@ function normalizeDirectorScenes(
       }
     }
 
+    const background = pickEnum(obj.background, VALID_BACKGROUNDS, 'reception_counter');
+    const charactersPresent = Array.from(presentSet).slice(0, 4);
+    let cameraShot = pickEnum(
+      obj.camera_shot,
+      VALID_CAMERAS,
+      idx === 0 ? 'wide' : 'closeup_speaker'
+    );
+    if (cameraShot === 'closeup_listener' && charactersPresent.length < 2) {
+      cameraShot = 'closeup_speaker';
+    }
+
+    const action = pickEnum(obj.action, VALID_ACTIONS, 'idle');
+    let prop = pickEnum(obj.prop, VALID_PROPS, 'none');
+
+    // Spatial alignment guardrails: never leave typing hands floating in empty air or phone actions without phone
+    const isDeskBackground =
+      background === 'office_desk' ||
+      background === 'reception_counter' ||
+      background === 'retail_counter' ||
+      background === 'courtroom_desk' ||
+      background === 'coffee_shop' ||
+      background === 'apartment_kitchen';
+
+    if (action === 'typing') {
+      if (isDeskBackground) {
+        prop = prop === 'laptop' ? 'laptop' : 'none';
+      } else if (prop === 'none') {
+        prop = 'laptop';
+      }
+    } else if (action === 'talk_on_phone' || action === 'phone_ring' || action === 'check_phone') {
+      prop = 'phone';
+    } else if (action === 'hold_receipt' && prop === 'none') {
+      prop = 'check_receipt';
+    } else if (action === 'show_evidence' && prop === 'none') {
+      prop = 'camera_tablet';
+    }
+
     return {
       scene_id: `sc_${String(idx + 1).padStart(2, '0')}`,
-      background: pickEnum(obj.background, VALID_BACKGROUNDS, 'reception_counter'),
-      characters_present: Array.from(presentSet).slice(0, 4),
+      background,
+      characters_present: charactersPresent,
       active_speaker: speaker,
-      camera_shot: pickEnum(
-        obj.camera_shot,
-        VALID_CAMERAS,
-        idx === 0 ? 'wide' : 'closeup_speaker'
-      ),
+      camera_shot: cameraShot,
       dialogue,
       emotion: pickEnum(obj.emotion, VALID_EMOTIONS, 'skeptical'),
-      action: pickEnum(obj.action, VALID_ACTIONS, 'idle'),
-      prop: pickEnum(obj.prop, VALID_PROPS, 'none'),
+      action,
+      prop,
       prop_label: typeof obj.prop_label === 'string' ? obj.prop_label.trim().slice(0, 10) : undefined,
       callout: normalizedCallout,
       pacing_notes:

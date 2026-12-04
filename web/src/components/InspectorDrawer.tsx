@@ -975,16 +975,21 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
 
         {nodeId === 'vision_check' && episode && (
           <section className="space-y-3 py-4">
-            <div className="font-semibold text-emerald-300">Gemini Vision QA Contact Sheet</div>
+            <div className="font-semibold text-emerald-300">1fps Frame-by-Frame Video Analyzer</div>
+            {node.summary && (
+              <div className="rounded-lg bg-slate-900/75 px-3 py-2 text-[11.5px] text-slate-300 ring-1 ring-slate-800">
+                {node.summary}
+              </div>
+            )}
             {episode.contact_sheet_path ? (
               <img
                 src={`/api/render/contact-sheet/${encodeURIComponent(episode.id)}?v=${encodeURIComponent(episode.updated_at)}`}
-                alt="6-frame QA contact sheet"
+                alt="1fps Video Analyzer contact sheet"
                 className="w-full rounded-xl border border-slate-800"
               />
             ) : (
               <p className="leading-relaxed text-slate-400">
-                Contact sheet will be extracted via FFmpeg after Remotion renders the MP4.
+                1fps contact sheet will be extracted via FFmpeg after Remotion renders the MP4.
               </p>
             )}
           </section>

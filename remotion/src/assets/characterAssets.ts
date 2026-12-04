@@ -18,7 +18,7 @@ export interface CharacterAssetConfig {
 }
 
 const DEFAULT_PROP_ANCHORS: CharacterAssetConfig['propAnchors'] = {
-  phone: { dx: 2, dy: -2, rot: -14 },
+  phone: { dx: 2, dy: -2, rot: -12 },
   coffee: { dx: 2, dy: -4, rot: 0 },
   check_receipt: { dx: -2, dy: -2, rot: -8 },
   folder: { dx: -1, dy: -1, rot: 0 },
@@ -28,7 +28,7 @@ export const CHARACTER_ASSET_REGISTRY: Record<string, Partial<CharacterAssetConf
   char_maya: {
     id: 'char_maya',
     headRadius: 80,
-    limbStrokeWidth: 5.8,
+    limbStrokeWidth: 6.0,
     hasLashes: true,
     lapelAccentColor: '#3B82F6',
     posePresets: {
@@ -40,9 +40,9 @@ export const CHARACTER_ASSET_REGISTRY: Record<string, Partial<CharacterAssetConf
   char_greg: {
     id: 'char_greg',
     headRadius: 80,
-    limbStrokeWidth: 6.2,
+    limbStrokeWidth: 6.4,
     hasLashes: false,
-    tieColor: '#3B82F6',
+    tieColor: '#2563EB',
     posePresets: {
       shrug: { headTiltBias: 3.5, gestureScale: 0.92 },
       talk_on_phone: { headTiltBias: -2.4, gestureScale: 0.9 },
@@ -51,7 +51,7 @@ export const CHARACTER_ASSET_REGISTRY: Record<string, Partial<CharacterAssetConf
   char_evelyn: {
     id: 'char_evelyn',
     headRadius: 79,
-    limbStrokeWidth: 5.8,
+    limbStrokeWidth: 6.0,
     hasLashes: true,
     posePresets: {
       nod: { headTiltBias: 1.4, gestureScale: 0.95 },
@@ -62,7 +62,7 @@ export const CHARACTER_ASSET_REGISTRY: Record<string, Partial<CharacterAssetConf
   char_claire: {
     id: 'char_claire',
     headRadius: 80,
-    limbStrokeWidth: 5.8,
+    limbStrokeWidth: 6.0,
     hasLashes: true,
     tieColor: '#1D4ED8',
     posePresets: {
@@ -73,7 +73,7 @@ export const CHARACTER_ASSET_REGISTRY: Record<string, Partial<CharacterAssetConf
   char_devon: {
     id: 'char_devon',
     headRadius: 80,
-    limbStrokeWidth: 6.2,
+    limbStrokeWidth: 6.4,
     hasLashes: false,
     posePresets: {
       walk_in: { gestureScale: 1.08 },
@@ -93,7 +93,7 @@ export function getCharacterAssetConfig(character: CharacterAppearance): Charact
   return {
     id: character.id,
     headRadius: override.headRadius ?? 80,
-    limbStrokeWidth: override.limbStrokeWidth ?? 5.8,
+    limbStrokeWidth: override.limbStrokeWidth ?? 6.0,
     hasLashes: override.hasLashes ?? inferredLashes,
     tieColor: override.tieColor ?? '#2563EB',
     lapelAccentColor: override.lapelAccentColor ?? '#3B82F6',

@@ -200,7 +200,7 @@ export const PROP_ASSET_REGISTRY: Record<Exclude<PropId, 'none'>, PropAssetDefin
   },
   laptop: {
     id: 'laptop',
-    defaultAnchor: { dx: -8, dy: -8, rot: -6 },
+    defaultAnchor: { dx: 12, dy: -6, rot: -4 },
     render: () => (
       <g transform="translate(-14, -44)">
         <rect x={8} y={0} width={66} height={42} rx={5} fill="#CBD5E1" stroke="#111827" strokeWidth={2.8} />
